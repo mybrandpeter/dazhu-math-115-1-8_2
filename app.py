@@ -7,6 +7,7 @@
 2. 零額外第三方相依套件：僅需 streamlit，網路請求全面採用 Python 內建 urllib.request 並具指數退避重試機制。
 3. 完整保留全 24 題題庫（選擇題 1～20 題 + 計算題 4 小題）、防暴雷標準答案遮罩、
    四階段 AI 蘇格拉底式教學邏輯（自動偵測 [MASTERED] 解鎖答案）與三步驟摺疊引導參考區。
+4. 完整相容 Streamlit 深色模式與淺色模式，並預留頂部工具列安全間距防止上方元素被裁切。
 """
 
 import json
@@ -20,7 +21,7 @@ import streamlit as st
 
 
 # =============================================================================
-# 1. 頁面設定與視覺美化 CSS
+# 1. 頁面設定與視覺美化 CSS（相容深色 / 淺色雙模式 + 防頂部工具列遮蔽）
 # =============================================================================
 st.set_page_config(
     page_title="大竹國中 8 年級數學｜作業三步引導自主訂正",
@@ -37,19 +38,19 @@ CUSTOM_CSS = """
         font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
     }
 
-    /* 緊湊頂部留白，將最大視覺空間留給 AI 對話區 */
+    /* 主內容區預留足夠的頂部安全距離，徹底避免被 Streamlit 上方 Share 工具列遮住 */
     .block-container {
-        padding-top: 1.1rem !important;
-        padding-bottom: 1.2rem !important;
+        padding-top: 4.2rem !important;
+        padding-bottom: 1.4rem !important;
         padding-left: 1.5rem !important;
         padding-right: 1.5rem !important;
         max-width: 1280px !important;
     }
 
-    /* 側邊欄緊湊排版 */
+    /* 側邊欄維持適度頂部距離，不與收合按鈕重疊 */
     section[data-testid="stSidebar"] .block-container {
-        padding-top: 1rem !important;
-        padding-bottom: 1rem !important;
+        padding-top: 1.5rem !important;
+        padding-bottom: 1.2rem !important;
     }
 
     /* 放大對話訊息文字與行高，確保學生舒適閱讀 */
@@ -59,46 +60,77 @@ CUSTOM_CSS = """
         line-height: 1.72 !important;
     }
 
-    /* 防暴雷標準答案遮罩樣式 */
+    /* 頂部主標題（使用系統自適應字色，深淺模式皆清晰） */
+    .coach-title {
+        font-size: 1.15rem;
+        font-weight: 700;
+        color: var(--text-color);
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        line-height: 1.4;
+    }
+
+    /* 頂部題目標題徽章（半透明靛藍，深淺模式皆柔和易讀） */
+    .q-badge {
+        display: inline-block;
+        background-color: rgba(99, 102, 241, 0.16);
+        color: var(--text-color);
+        border: 1px solid rgba(99, 102, 241, 0.45);
+        border-radius: 0.45rem;
+        padding: 0.15rem 0.6rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+    }
+
+    /* 防暴雷標準答案遮罩樣式（自動跟隨主題底色與字色） */
     .answer-mask-box {
         display: inline-flex;
         align-items: center;
         gap: 0.45rem;
-        background-color: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background-color: var(--secondary-background-color);
+        border: 1px solid rgba(148, 163, 184, 0.35);
         border-radius: 0.6rem;
-        padding: 0.35rem 0.75rem;
-        font-size: 0.9rem;
+        padding: 0.38rem 0.75rem;
+        font-size: 0.88rem;
+        color: var(--text-color);
+        width: 100%;
+        justify-content: center;
+    }
+    .answer-mask-label {
+        opacity: 0.78;
+        font-size: 0.82rem;
+        white-space: nowrap;
     }
     .answer-blurred {
         filter: blur(6px);
         user-select: none;
         -webkit-user-select: none;
-        color: #047857;
+        color: #10b981;
         font-weight: 700;
         letter-spacing: 0.12em;
+        white-space: nowrap;
     }
 
-    /* 頂部題目標題徽章 */
-    .q-badge {
-        display: inline-block;
-        background-color: #eef2ff;
-        color: #4338ca;
-        border: 1px solid #c7d2fe;
-        border-radius: 0.45rem;
-        padding: 0.15rem 0.6rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        margin-left: 0.4rem;
-        vertical-align: middle;
+    /* 側邊欄當前題號與進度文字 */
+    .sidebar-progress-num {
+        text-align: right;
+        font-weight: 700;
+        color: #6366f1;
+    }
+    .sidebar-q-title {
+        color: var(--text-color);
+        font-size: 0.92rem;
+        font-weight: 700;
     }
 
-    /* 側邊欄狀態標籤 */
+    /* 側邊欄狀態標籤（半透明色塊，深淺模式皆清晰） */
     .status-pill-done {
         display: inline-block;
-        background: #ecfdf5;
-        color: #047857;
-        border: 1px solid #a7f3d0;
+        background: rgba(16, 185, 129, 0.16);
+        color: #10b981;
+        border: 1px solid rgba(16, 185, 129, 0.45);
         padding: 0.1rem 0.5rem;
         border-radius: 9999px;
         font-size: 0.75rem;
@@ -106,26 +138,36 @@ CUSTOM_CSS = """
     }
     .status-pill-pending {
         display: inline-block;
-        background: #fffbeb;
-        color: #b45309;
-        border: 1px solid #fde68a;
+        background: rgba(245, 158, 11, 0.16);
+        color: #f59e0b;
+        border: 1px solid rgba(245, 158, 11, 0.45);
         padding: 0.1rem 0.5rem;
         border-radius: 9999px;
         font-size: 0.75rem;
         font-weight: 600;
     }
 
-    /* 三步驟卡片標題色帶 */
+    /* 三步驟卡片標題色帶（半透明底色 + 左側強調色條，深淺模式皆美觀） */
     .step-header {
-        font-size: 0.92rem;
+        font-size: 0.94rem;
         font-weight: 700;
-        padding: 0.35rem 0.7rem;
+        padding: 0.4rem 0.75rem;
         border-radius: 0.45rem;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0.55rem;
+        color: var(--text-color);
     }
-    .step1-header { background: #f3e8ff; color: #6b21a8; }
-    .step2-header { background: #ffedd5; color: #9a3412; }
-    .step3-header { background: #dcfce7; color: #166534; }
+    .step1-header {
+        background: rgba(168, 85, 247, 0.16);
+        border-left: 4px solid #a855f7;
+    }
+    .step2-header {
+        background: rgba(249, 115, 22, 0.16);
+        border-left: 4px solid #f97316;
+    }
+    .step3-header {
+        background: rgba(34, 197, 94, 0.16);
+        border-left: 4px solid #22c55e;
+    }
 
     /* 調整側邊欄題號按鈕間距更精巧 */
     section[data-testid="stSidebar"] button {
@@ -878,7 +920,10 @@ with st.sidebar:
     done_count = len(st.session_state.mastered_ids)
     p_col1, p_col2 = st.columns([2, 1])
     p_col1.markdown("**訂正進度**")
-    p_col2.markdown(f"<div style='text-align:right;font-weight:700;color:#4f46e5;'>{done_count}/{total_count} 題</div>", unsafe_allow_html=True)
+    p_col2.markdown(
+        f"<div class='sidebar-progress-num'>{done_count}/{total_count} 題</div>",
+        unsafe_allow_html=True,
+    )
     st.progress(done_count / total_count)
 
     st.divider()
@@ -928,11 +973,10 @@ with st.sidebar:
         )
         st.markdown(
             f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;'>"
-            f"<strong style='color:#4338ca;font-size:0.9rem;'>{current_q['title']}</strong>{status_html}</div>",
+            f"<span class='sidebar-q-title'>{current_q['title']}</span>{status_html}</div>",
             unsafe_allow_html=True,
         )
         st.caption("破題關鍵詞：")
-        # 使用純 Markdown 輸出確保關鍵詞內的 LaTeX（如 $a+b$、$\overline{BE} \perp \overline{CE}$）完美渲染
         st.markdown(" ｜ ".join(current_q["keywords"]))
 
     # 上一題 / 下一題快速切換
@@ -977,8 +1021,8 @@ hdr_left, hdr_ans, hdr_btn = st.columns([3.2, 2.5, 1.3], vertical_alignment="cen
 
 with hdr_left:
     st.markdown(
-        f"<div style='font-size:1.15rem;font-weight:700;color:#1e293b;'>"
-        f"🤖 AI 數理引導教練"
+        f"<div class='coach-title'>"
+        f"<span>🤖 AI 數理引導教練</span>"
         f"<span class='q-badge'>{current_q['title']}</span>"
         f"</div>",
         unsafe_allow_html=True,
@@ -988,13 +1032,11 @@ with hdr_ans:
     ans_inner1, ans_inner2 = st.columns([1.4, 1.1], vertical_alignment="center", gap="small")
     with ans_inner1:
         if is_unlocked:
-            # 解鎖後以原生 Markdown 渲染，確保計算題的分數與根號答案完美呈現
             st.markdown(f"**標準答案：** {current_q['answer']}")
         else:
-            # 未解鎖時完全不輸出真實解答到 DOM，並搭配模糊遮罩防止暴雷
             st.markdown(
                 "<div class='answer-mask-box'>"
-                "<span style='color:#64748b;font-size:0.8rem;'>標準答案</span>"
+                "<span class='answer-mask-label'>標準答案</span>"
                 "<span class='answer-blurred'>答案已遮蔽</span>"
                 "</div>",
                 unsafe_allow_html=True,
