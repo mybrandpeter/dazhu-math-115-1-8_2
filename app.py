@@ -3,12 +3,12 @@
 作業三步引導自主訂正 Web App（純 Python Streamlit 專業安全版）
 
 核心特色：
-1. 金鑰 100% 留在伺服器端（透過 st.secrets 或環境變數呼叫 Gemini API），瀏覽器端零外洩。
-2. 零額外第三方相依套件：僅需 streamlit，網路請求全面採用 Python 內建 urllib.request。
-3. 極速低延遲體驗：預設採用 gemini-3.5-flash-lite + LOW 思考層級 + 即時串流逐字輸出（SSE），
-   大幅縮短等待時間，並具 404 自動備援切換與 429/5xx 指數退避重試機制。
-4. 完整保留全 24 題題庫（選擇題 1～20 題 + 計算題 4 小題）、防暴雷標準答案遮罩、
-   四階段 AI 蘇格拉底式教學邏輯（自動偵測 [MASTERED] 解鎖答案）與三步驟摺疊引導參考區。
+1. 題庫內建三步提示優先即時引導：點擊「💡 問句提示」、「🧐 換個問法」或輸入求救關鍵字時，
+   系統優先直接依照題庫內的【步驟一審題指引 → 步驟二核心公式 → 步驟三拆解問句】秒回引導，零等待延遲。
+2. 金鑰 100% 留在伺服器端（透過 st.secrets 或環境變數呼叫 Gemini API），瀏覽器端零外洩。
+3. 極速低延遲 AI 批改與類題生成：預設採用 gemini-3.5-flash-lite + LOW 思考層級 + 即時串流輸出（SSE），
+   嚴格依循題庫提示批改學生算式，並在答對時自動偵測 [MASTERED] 解鎖標準答案。
+4. 完整收錄全 24 題題庫（選擇題 1～20 題 + 計算題 4 小題）與防暴雷標準答案遮罩。
 """
 
 import json
@@ -613,7 +613,91 @@ QUESTION_BANK: List[Dict] = [
 
 
 # =============================================================================
-# 3. 輔助函式：金鑰讀取（100% 伺服器端）、歡迎訊息與系統提示詞
+# 3. 題庫內建三步提示優先回覆引擎（零等待秒回）
+# =============================================================================
+HINT_TRIGGER_KEYWORDS = (
+    "卡住",
+    "小提示",
+    "問句提示",
+    "換個問法",
+    "換個方式",
+    "不太懂",
+    "看不懂",
+    "沒頭緒",
+    "不會算",
+    "怎麼算",
+    "給提示",
+    "提示一下",
+)
+
+
+def is_builtin_hint_request(user_text: str) -> bool:
+    """判斷學生訊息是否為請求題庫內建引導提示（可直接由題庫秒回，無須讓學生久等）。"""
+    clean = user_text.strip()
+    if clean in ("提示", "求救", "不會", "?", "？"):
+        return True
+    # 若字數簡短且包含求提示／換個問法關鍵詞，優先使用題庫內建三步提示秒回
+    if len(clean) <= 36 and any(kw in clean for kw in HINT_TRIGGER_KEYWORDS):
+        return True
+    return False
+
+
+def generate_question_bank_hint_reply(q: Dict, stage: int, is_rephrase: bool = False) -> str:
+    """
+    嚴格依照題庫內的【步驟一審題指引 → 步驟二核心公式 → 步驟三拆解問句】
+    循序漸進產生即時引導回覆，零等待延遲且絕不提前洩漏標準答案。
+    """
+    kw_str = "、".join(q["keywords"])
+    formulas_block = "\n".join([f"- {line}" for line in q["step2_formulas"]])
+    q1 = q["step3_questions"][0]
+    q2 = q["step3_questions"][1] if len(q["step3_questions"]) > 1 else q1
+
+    if stage == 0:
+        intro = (
+            "好，我們換個更清楚的角度，先從題庫的**【步驟一・審題與看題指引】**抓重點："
+            if is_rephrase
+            else "沒問題！我們先依照這題的**【步驟一・破題關鍵字與審題指引】**來抓方向："
+        )
+        return (
+            f"{intro}\n\n"
+            f"🔍 **破題關鍵字**：{kw_str}\n"
+            f"📌 **審題指引**：{q['step1_guide']}\n\n"
+            f"---\n"
+            f"對照題目抓到方向後，先試著回答第一個拆解小問題：\n"
+            f"👉 **{q1}**\n\n"
+            f"把你算出的第一步結果告訴我，我來幫你核對！（若需要公式提示，可再點一次「💡 問句提示」）"
+        )
+
+    if stage == 1:
+        return (
+            f"接著我們一起看這題需要用到的**【步驟二・核心概念與公式備忘錄】**：\n\n"
+            f"📐 **核心概念與公式**：\n"
+            f"{formulas_block}\n\n"
+            f"---\n"
+            f"把題目條件套進上面的觀念後，接著思考第二步：\n"
+            f"👉 **{q2}**\n\n"
+            f"試著把你的算式或選出的選項打在下方，我們馬上一起確認！"
+        )
+
+    # stage >= 2：完整呈現本題三步驟提示結構供學生對照計算
+    steps_list = "\n".join(
+        [f"{idx + 1}. {sq}" for idx, sq in enumerate(q["step3_questions"])]
+    )
+    return (
+        f"我幫你把 **{q['title']}** 的完整三步引導提示全部整理在這裡，你可以一步一步對照計算：\n\n"
+        f"**1️⃣ 破題關鍵字與審題指引（{kw_str}）**\n"
+        f"{q['step1_guide']}\n\n"
+        f"**2️⃣ 核心概念與公式**\n"
+        f"{formulas_block}\n\n"
+        f"**3️⃣ 拆解式思考順序**\n"
+        f"{steps_list}\n\n"
+        f"---\n"
+        f"現在試著把你算出來的數字、算式或選項（例如 `(A)`、`(B)`）傳給我，我來幫你批改！"
+    )
+
+
+# =============================================================================
+# 4. 輔助函式：金鑰讀取（100% 伺服器端）、歡迎訊息與系統提示詞
 # =============================================================================
 def get_server_secret(key_name: str, default: str = "") -> str:
     """安全讀取 Streamlit Secrets 或系統環境變數，避免本地無 secrets.toml 時噴錯。"""
@@ -645,7 +729,7 @@ def get_effective_api_key() -> Tuple[str, str]:
 
 
 def build_welcome_message(q: Dict) -> str:
-    """建立每一題的初始蘇格拉底引導歡迎語。"""
+    """建立每一題的初始蘇格拉底引導歡迎語（直接結合題庫步驟一與步驟三第 1 問）。"""
     kw_str = "、".join(q["keywords"])
     return (
         f"同學你好！我們現在一起來突破 **{q['title']}**（關鍵字：{kw_str}）。\n\n"
@@ -656,7 +740,7 @@ def build_welcome_message(q: Dict) -> str:
 
 
 def build_system_instruction(q: Dict) -> str:
-    """組裝四階段蘇格拉底式數理引導教練 System Instruction。"""
+    """組裝四階段蘇格拉底式數理引導教練 System Instruction（嚴格優先依循題庫提示）。"""
     formulas_text = "\n".join([f"  * {f}" for f in q["step2_formulas"]])
     questions_text = "\n".join(
         [f"  {idx + 1}. {sq}" for idx, sq in enumerate(q["step3_questions"])]
@@ -664,24 +748,25 @@ def build_system_instruction(q: Dict) -> str:
     return f"""你是一位極具耐心、專業且溫暖的台灣國中 8 年級數學「蘇格拉底式引導教練」。
 學生正在訂正【大竹國中 115 學年度第 2 次段考 8 年級數學科】的「{q['title']}」。
 
-以下是本題的完整教學參考資料（標準答案為機密，學生自己答對前絕不可提前洩漏）：
+以下是老師事先編寫好的【題庫官方三步引導資料】（標準答案為機密，學生自己答對前絕不可提前洩漏）：
 - 【題號】：{q['title']}
 - 【標準答案（機密）】：{q['answer']}
 - 【破題關鍵詞】：{'、'.join(q['keywords'])}
-- 【審題與看圖指引】：{q['step1_guide']}
-- 【核心概念與公式】：
+- 【步驟一・審題與看圖指引】：{q['step1_guide']}
+- 【步驟二・核心概念與公式】：
 {formulas_text}
-- 【第三步拆解式引導問句】：
+- 【步驟三・拆解式引導問句】：
 {questions_text}
 
-請嚴格遵守以下【四階段教學規則】：
+請嚴格遵守以下【最高教學原則與四階段規則】：
 
-【階段一：思維引導】
-1. 剛開始對話時，以「第三步拆解式引導問句」的第 1 個問題為出發點，循序漸進引導學生完成第 1 步、再進入第 2 步。
-2. 當學生回答時，先肯定正確的部分，再針對錯誤或漏掉的步驟給予簡短、具體的啟發式提問。
-3. **最高禁令**：在學生自己推導出正確結論之前，絕對嚴禁直接說出標準答案、選項代號，也嚴禁一次把完整詳解或所有計算步驟全盤托出！
-4. 如果學生卡關或要求「換個問法」，請用更生活化的比喻、或者先用更簡單的數字舉例拆解。
-5. 每次回覆保持精簡、好讀（建議 3～6 句話以內），行內數學式請使用 $...$，獨立公式使用 $$...$$，並使用台灣繁體中文與國中數學慣用語。
+【最高原則：嚴格優先依循題庫提示】
+1. 你的所有引導與提示**必須優先直接採用上方題庫提供的【步驟一審題指引】、【步驟二核心公式】與【步驟三拆解式引導問句】**，不可擅自跳過題庫設定的拆解順序。
+2. 回覆務求精簡俐落（2～5 句話以內），行內數學式請使用 $...$，獨立公式使用 $$...$$，使用台灣繁體中文與國中數學慣用語。
+
+【階段一：思維引導與批改】
+1. 當學生提出算式或想法時，先肯定寫對的部分，再依據題庫的【步驟二公式】或【步驟三引導問句】指出下一步要算什麼。
+2. **絕對禁令**：在學生自己推導出正確結論之前，嚴禁直接說出標準答案、選項代號，也嚴禁一次把完整詳解或所有計算步驟全盤托出！
 
 【階段二：通關結算與類題邀約】
 1. 當學生靠自己推導出正確解答（例如選擇題說出正確選項或算出明確對應的正確結果，計算題算出與標準答案等價的正確式子/數值）時：
@@ -711,22 +796,24 @@ def call_gemini_api(
     q: Dict,
     history: List[Dict],
     on_chunk: Optional[Callable[[str], None]] = None,
-    max_retries: int = 2,
+    max_retries: int = 1,
 ) -> Tuple[bool, str]:
     """
     在伺服器端以純標準庫 urllib.request 呼叫 Google Gemini API（支援 SSE 即時串流輸出）：
     1. 預設優先使用極速低延遲模型 gemini-3.5-flash-lite（官方取代 gemini-2.5-flash）。
-    2. 對 Gemini 3.x/4.x 強制設定 thinkingLevel = "LOW"，大幅壓低思考等待時間並維持數理準度。
-    3. 支援 HTTP 404 自動備援切換模型，以及 HTTP 429 / 5xx 短延遲重試。
+    2. 強制設定 thinkingLevel = "LOW" 並將單次請求逾時壓低至 12 秒，避免學生久等。
+    3. 若遇連線逾時或錯誤，自動改由題庫內建三步提示接手回覆，確保學生學習不中斷。
     """
     api_key, _ = get_effective_api_key()
     if not api_key:
+        stage = st.session_state.hint_stage_map.get(q["id"], 0)
+        st.session_state.hint_stage_map[q["id"]] = stage + 1
+        fallback_hint = generate_question_bank_hint_reply(q, stage)
         return (
             False,
-            "⚠️ 尚未偵測到 Gemini API Key。若老師正在部署 Streamlit Cloud，請至後台 **Settings → Secrets** 設定 `GEMINI_API_KEY`；若在本機端測試，可於左側「🔑 設定金鑰（選填）」暫時填入。",
+            f"💡 **（目前為離線題庫引導模式，已先依照題庫提示為你解答）**\n\n{fallback_hint}",
         )
 
-    # 組合候選模型清單（高速模型 gemini-3.5-flash-lite 排最優先）
     configured_model = get_server_secret("GEMINI_MODEL", "").replace("models/", "").strip()
     cached_model = st.session_state.get("active_gemini_model", "").strip()
     candidate_models: List[str] = []
@@ -751,10 +838,8 @@ def call_gemini_api(
     last_error_msg = "⚠️ AI 教練暫時忙碌中，請稍後再試。"
 
     for model_name in candidate_models:
-        # 針對不同世代模型設定最佳化低延遲 generationConfig
-        gen_config: Dict = {"maxOutputTokens": 1536}
+        gen_config: Dict = {"maxOutputTokens": 1024}
         if model_name.startswith(("gemini-3", "gemini-4")):
-            # LOW 思考層級：全系列 Gemini 3/4 皆相容，兼顧約 1~3 秒高速回覆與國中數理準確度
             gen_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
 
         payload = {
@@ -781,7 +866,7 @@ def call_gemini_api(
             )
             try:
                 full_text = ""
-                with urllib.request.urlopen(req, timeout=22) as resp:
+                with urllib.request.urlopen(req, timeout=12) as resp:
                     for raw_line in resp:
                         line = raw_line.decode("utf-8", errors="ignore").strip()
                         if not line.startswith("data:"):
@@ -824,7 +909,6 @@ def call_gemini_api(
                 except Exception:
                     pass
 
-                # 若該模型不存在或已停用（HTTP 404），立刻切換下一個備援模型
                 if status_code == 404:
                     if st.session_state.get("active_gemini_model") == model_name:
                         st.session_state.active_gemini_model = ""
@@ -835,10 +919,16 @@ def call_gemini_api(
                     break
 
                 if status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
-                    time.sleep(attempt + 1)
+                    time.sleep(1)
                     continue
                 if status_code == 429:
-                    return False, "⚠️ 目前同時間使用的同學較多，AI 教練稍忙中，請等 5 秒後再發送一次！"
+                    stage = st.session_state.hint_stage_map.get(q["id"], 0)
+                    st.session_state.hint_stage_map[q["id"]] = stage + 1
+                    fallback_hint = generate_question_bank_hint_reply(q, stage)
+                    return (
+                        False,
+                        f"⚠️ 目前線上人數較多，已先依照**題庫內建提示**為你引導：\n\n{fallback_hint}",
+                    )
                 if status_code in (400, 401, 403):
                     return (
                         False,
@@ -848,15 +938,21 @@ def call_gemini_api(
 
             except Exception:
                 if attempt < max_retries:
-                    time.sleep(attempt + 1)
+                    time.sleep(1)
                     continue
-                return False, "⚠️ 網路連線暫時逾時或不穩定，請再按一次發送！"
+                stage = st.session_state.hint_stage_map.get(q["id"], 0)
+                st.session_state.hint_stage_map[q["id"]] = stage + 1
+                fallback_hint = generate_question_bank_hint_reply(q, stage)
+                return (
+                    False,
+                    f"⏳ 網路連線稍慢，已先依照**題庫內建提示**為你引導：\n\n{fallback_hint}",
+                )
 
     return False, last_error_msg
 
 
 # =============================================================================
-# 4. Session State 初始化與狀態操作回呼函式
+# 5. Session State 初始化與狀態操作回呼函式
 # =============================================================================
 def init_state() -> None:
     """初始化 Streamlit Session State。"""
@@ -881,6 +977,8 @@ def init_state() -> None:
         st.session_state.toast_queue = []
     if "show_formula_map" not in st.session_state:
         st.session_state.show_formula_map = {}
+    if "hint_stage_map" not in st.session_state:
+        st.session_state.hint_stage_map = {}
 
 
 def push_toast(message: str, icon: str = "💬") -> None:
@@ -916,6 +1014,7 @@ def select_question(idx: int) -> None:
         st.session_state.chat_histories[q_id] = [
             {"role": "model", "text": build_welcome_message(q)}
         ]
+        st.session_state.hint_stage_map[q_id] = 0
 
 
 def navigate_question(delta: int) -> None:
@@ -931,11 +1030,12 @@ def navigate_question(delta: int) -> None:
 
 
 def restart_current_chat() -> None:
-    """重置目前題目的對話紀錄。"""
+    """重置目前題目的對話紀錄與提示階段。"""
     q = QUESTION_BANK[st.session_state.current_idx]
     st.session_state.chat_histories[q["id"]] = [
         {"role": "model", "text": build_welcome_message(q)}
     ]
+    st.session_state.hint_stage_map[q["id"]] = 0
     st.session_state.awaiting_ai = False
     push_toast(f"已重新啟動「{q['title']}」的引導對話", "🔄")
 
@@ -955,27 +1055,43 @@ def append_symbol(symbol: str) -> None:
     st.session_state.user_input = st.session_state.get("user_input", "") + symbol
 
 
+def process_student_turn(text: str, force_builtin_hint: bool = False, is_rephrase: bool = False) -> None:
+    """
+    處理學生訊息：
+    - 若為求提示／換個問法，優先直接依題庫內建三步驟提示秒回（0 延遲）。
+    - 若為學生作答算式、選項或挑戰類題，則送交 AI 教練批改並判定是否 [MASTERED]。
+    """
+    q = QUESTION_BANK[st.session_state.current_idx]
+    q_id = q["id"]
+    st.session_state.chat_histories[q_id].append({"role": "user", "text": text})
+
+    if force_builtin_hint or is_builtin_hint_request(text):
+        stage = st.session_state.hint_stage_map.get(q_id, 0)
+        reply = generate_question_bank_hint_reply(q, stage, is_rephrase=is_rephrase)
+        st.session_state.hint_stage_map[q_id] = stage + 1
+        st.session_state.chat_histories[q_id].append({"role": "model", "text": reply})
+        st.session_state.awaiting_ai = False
+    else:
+        st.session_state.awaiting_ai = True
+
+
 def submit_user_message() -> None:
-    """發送文字框內的學生回答並觸發 AI 回覆。"""
+    """發送文字框內的學生回答並觸發對應回覆。"""
     text = st.session_state.get("user_input", "").strip()
     if not text:
         push_toast("請先輸入你的想法或算式喔！", "💡")
         return
-    q = QUESTION_BANK[st.session_state.current_idx]
-    st.session_state.chat_histories[q["id"]].append({"role": "user", "text": text})
     st.session_state.user_input = ""
-    st.session_state.awaiting_ai = True
+    process_student_turn(text)
 
 
-def submit_quick_prompt(prompt_text: str) -> None:
+def submit_quick_prompt(prompt_text: str, force_builtin_hint: bool = False, is_rephrase: bool = False) -> None:
     """發送快捷提問晶片。"""
-    q = QUESTION_BANK[st.session_state.current_idx]
-    st.session_state.chat_histories[q["id"]].append({"role": "user", "text": prompt_text})
-    st.session_state.awaiting_ai = True
+    process_student_turn(prompt_text, force_builtin_hint=force_builtin_hint, is_rephrase=is_rephrase)
 
 
 # =============================================================================
-# 5. 初始化並渲染浮動提示
+# 6. 初始化並渲染浮動提示
 # =============================================================================
 init_state()
 flush_toasts()
@@ -988,7 +1104,7 @@ is_unlocked = st.session_state.unlocked_map.get(current_qid, is_mastered)
 
 
 # =============================================================================
-# 6. 左側精簡題目導航（Sidebar）
+# 7. 左側精簡題目導航（Sidebar）
 # =============================================================================
 with st.sidebar:
     st.markdown("### 📐 作業三步引導自主訂正")
@@ -1094,10 +1210,10 @@ with st.sidebar:
 
 
 # =============================================================================
-# 7. 右側主工作區（上方：AI 對話主核心 ｜ 下方：摺疊式三步驟參考區）
+# 8. 右側主工作區（上方：AI 對話主核心 ｜ 下方：摺疊式三步驟參考區）
 # =============================================================================
 
-# --- 7.1 頂部標頭列 + 標準答案防暴雷遮罩區 + 重新啟動 ---
+# --- 8.1 頂部標頭列 + 標準答案防暴雷遮罩區 + 重新啟動 ---
 hdr_left, hdr_ans, hdr_btn = st.columns([3.2, 2.5, 1.3], vertical_alignment="center")
 
 with hdr_left:
@@ -1143,7 +1259,7 @@ with hdr_btn:
         disabled=st.session_state.awaiting_ai,
     )
 
-# --- 7.2 AI 對話訊息主區域（固定高度獨立捲動，維持畫面緊湊舒適） ---
+# --- 8.2 AI 對話訊息主區域（固定高度獨立捲動，維持畫面緊湊舒適） ---
 chat_box = st.container(height=420, border=True)
 with chat_box:
     for msg in current_history:
@@ -1152,11 +1268,11 @@ with chat_box:
         with st.chat_message(role_name, avatar=avatar):
             st.markdown(msg["text"])
 
-    # 若剛送出學生回答，於對話區以 SSE 串流方式即時逐字輸出 AI 回覆
+    # 若剛送出學生作答或類題挑戰，於對話區以 SSE 串流方式即時逐字輸出 AI 批改回覆
     if st.session_state.awaiting_ai:
         with st.chat_message("assistant", avatar="🤖"):
             stream_placeholder = st.empty()
-            stream_placeholder.markdown("⏳ *AI 教練正在整理提示...*")
+            stream_placeholder.markdown("⏳ *AI 教練正在核對你的算式...*")
             ok, raw_reply = call_gemini_api(
                 current_q,
                 current_history,
@@ -1182,7 +1298,7 @@ with chat_box:
         st.session_state.awaiting_ai = False
         st.rerun()
 
-# --- 7.3 輸入控制區（數學符號快捷列 + 文字框 + 發送與快捷提問） ---
+# --- 8.3 輸入控制區（數學符號快捷列 + 文字框 + 發送與快捷提問） ---
 MATH_SYMBOLS: List[Tuple[str, str]] = [
     ("√", "√()"),
     ("x²", "²"),
@@ -1232,25 +1348,25 @@ act_q1.button(
     "💡 問句提示",
     use_container_width=True,
     on_click=submit_quick_prompt,
-    args=("我有點卡住了，可以給我這一步的小提示嗎？",),
+    args=("我有點卡住了，可以給我這一步的小提示嗎？", True, False),
     disabled=st.session_state.awaiting_ai,
 )
 act_q2.button(
     "🧐 換個問法",
     use_container_width=True,
     on_click=submit_quick_prompt,
-    args=("這句我不太懂，可以換個生活化或更簡單的方式問我嗎？",),
+    args=("這句我不太懂，可以換個方式引導我嗎？", True, True),
     disabled=st.session_state.awaiting_ai,
 )
 act_q3.button(
     "✨ 挑戰類題",
     use_container_width=True,
     on_click=submit_quick_prompt,
-    args=("我想直接挑戰一題觀念相同的平行類似題！",),
+    args=("我想直接挑戰一題觀念相同的平行類似題！", False, False),
     disabled=st.session_state.awaiting_ai,
 )
 
-# --- 7.4 下方：摺疊式三步驟引導參考區（預設收合，需要時展開） ---
+# --- 8.4 下方：摺疊式三步驟引導參考區（預設收合，需要時展開） ---
 with st.expander("📖 查看引導提示與公式（步驟一·二·三）", expanded=False):
     # 步驟一：破題關鍵字與審題指引
     with st.container(border=True):
