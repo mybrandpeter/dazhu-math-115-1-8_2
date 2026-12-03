@@ -700,8 +700,10 @@ def build_system_instruction(q: Dict) -> str:
 
 def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple[bool, str]:
     """
-    在伺服器端以純標準庫 urllib.request 呼叫 Google Gemini API（gemini-2.5-flash），
-    內建針對 HTTP 429 / 5xx 的指數退避重試機制。
+    在伺服器端以純標準庫 urllib.request 呼叫 Google Gemini API，
+    預設使用 gemini-3.8-flash，並內建：
+    1. HTTP 404 自動備援切換可用模型（避開已停用的 gemini-2.5-flash）。
+    2. HTTP 429 / 5xx 指數退避重試機制。
     """
     api_key, _ = get_effective_api_key()
     if not api_key:
@@ -710,11 +712,19 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
             "⚠️ 尚未偵測到 Gemini API Key。若老師正在部署 Streamlit Cloud，請至後台 **Settings → Secrets** 設定 `GEMINI_API_KEY`；若在本機端測試，可於左側「🔑 設定金鑰（選填）」暫時填入。",
         )
 
-    model_name = get_server_secret("GEMINI_MODEL", "gemini-2.5-flash")
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model_name}:generateContent?key={api_key}"
-    )
+    # 組合候選模型清單（自動移除可能誤填的 models/ 前綴，並提供備援清單防止 404）
+    configured_model = get_server_secret("GEMINI_MODEL", "").replace("models/", "").strip()
+    cached_model = st.session_state.get("active_gemini_model", "").strip()
+    candidate_models: List[str] = []
+    for m in [
+        cached_model,
+        configured_model,
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+    ]:
+        if m and m not in candidate_models:
+            candidate_models.append(m)
 
     contents = [
         {
@@ -724,56 +734,87 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
         for msg in history
     ]
 
+    # 依 Gemini 3.x 官方遷移規範：移除 temperature 等舊取樣參數，並預留足夠輸出 token 額度
     payload = {
         "systemInstruction": {"parts": [{"text": build_system_instruction(q)}]},
         "contents": contents,
         "generationConfig": {
-            "temperature": 0.6,
-            "maxOutputTokens": 1024,
+            "maxOutputTokens": 4096,
         },
     }
     encoded_body = json.dumps(payload).encode("utf-8")
 
-    for attempt in range(max_retries + 1):
-        req = urllib.request.Request(
-            endpoint,
-            data=encoded_body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
+    last_error_msg = "⚠️ AI 教練暫時忙碌中，請稍後再試。"
+
+    for model_name in candidate_models:
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent?key={api_key}"
         )
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-                candidates = resp_data.get("candidates", [])
-                if not candidates:
-                    return False, "⚠️ AI 沒有回傳內容，請換個說法再試一次！"
-                parts = candidates[0].get("content", {}).get("parts", [])
-                reply_text = "".join(p.get("text", "") for p in parts).strip()
-                if not reply_text:
-                    return False, "⚠️ AI 回傳的文字為空，請重新發送一次試試看！"
-                return True, reply_text
 
-        except urllib.error.HTTPError as e:
-            status_code = e.code
-            if status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
-                time.sleep(2**attempt)
-                continue
-            if status_code == 429:
-                return False, "⚠️ 目前同時間使用的同學較多，AI 教練稍忙中，請等 5 秒後再發送一次！"
-            if status_code in (400, 401, 403):
-                return (
-                    False,
-                    f"⚠️ API 驗證失敗（HTTP {status_code}），請檢查 Streamlit Secrets 或自訂金鑰是否正確且已啟用 Gemini API。",
-                )
-            return False, f"⚠️ 連線至 AI 服務發生錯誤（HTTP {status_code}），請稍後再試。"
+        for attempt in range(max_retries + 1):
+            req = urllib.request.Request(
+                endpoint,
+                data=encoded_body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=35) as resp:
+                    resp_data = json.loads(resp.read().decode("utf-8"))
+                    candidates = resp_data.get("candidates", [])
+                    if not candidates:
+                        return False, "⚠️ AI 沒有回傳內容，請換個說法再試一次！"
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    # 過濾思考型模型的內部 thought 區塊，僅保留要呈現給學生的正文
+                    visible_parts = [p.get("text", "") for p in parts if not p.get("thought")]
+                    reply_text = "".join(visible_parts).strip()
+                    if not reply_text:
+                        reply_text = "".join(p.get("text", "") for p in parts).strip()
+                    if not reply_text:
+                        return False, "⚠️ AI 回傳的文字為空，請重新發送一次試試看！"
+                    # 記住此次成功的模型，後續對話直接沿用
+                    st.session_state.active_gemini_model = model_name
+                    return True, reply_text
 
-        except Exception:
-            if attempt < max_retries:
-                time.sleep(2**attempt)
-                continue
-            return False, "⚠️ 網路連線暫時不穩定，請稍後再發送一次！"
+            except urllib.error.HTTPError as e:
+                status_code = e.code
+                detail = ""
+                try:
+                    err_body = json.loads(e.read().decode("utf-8", errors="ignore"))
+                    detail = err_body.get("error", {}).get("message", "")
+                except Exception:
+                    pass
 
-    return False, "⚠️ AI 教練暫時忙碌中，請稍後再試。"
+                # 若該模型不存在或已停用（HTTP 404），立刻改試下一個備援模型
+                if status_code == 404:
+                    if st.session_state.get("active_gemini_model") == model_name:
+                        st.session_state.active_gemini_model = ""
+                    last_error_msg = (
+                        f"⚠️ 找不到模型 `{model_name}`（HTTP 404）。"
+                        + (f"（原因：{detail}）" if detail else "")
+                    )
+                    break
+
+                if status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                    time.sleep(2**attempt)
+                    continue
+                if status_code == 429:
+                    return False, "⚠️ 目前同時間使用的同學較多，AI 教練稍忙中，請等 5 秒後再發送一次！"
+                if status_code in (400, 401, 403):
+                    return (
+                        False,
+                        f"⚠️ API 請求或驗證失敗（HTTP {status_code}）：{detail or '請檢查 Streamlit Secrets 或自訂金鑰是否正確且已啟用 Gemini API。'}",
+                    )
+                return False, f"⚠️ 連線至 AI 服務發生錯誤（HTTP {status_code}）：{detail or '請稍後再試。'}"
+
+            except Exception:
+                if attempt < max_retries:
+                    time.sleep(2**attempt)
+                    continue
+                return False, "⚠️ 網路連線暫時不穩定，請稍後再發送一次！"
+
+    return False, last_error_msg
 
 
 # =============================================================================
