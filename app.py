@@ -4,10 +4,11 @@
 
 核心特色：
 1. 金鑰 100% 留在伺服器端（透過 st.secrets 或環境變數呼叫 Gemini API），瀏覽器端零外洩。
-2. 零額外第三方相依套件：僅需 streamlit，網路請求全面採用 Python 內建 urllib.request 並具指數退避重試機制。
-3. 完整保留全 24 題題庫（選擇題 1～20 題 + 計算題 4 小題）、防暴雷標準答案遮罩、
+2. 零額外第三方相依套件：僅需 streamlit，網路請求全面採用 Python 內建 urllib.request。
+3. 極速低延遲體驗：預設採用 gemini-3.5-flash-lite + LOW 思考層級 + 即時串流逐字輸出（SSE），
+   大幅縮短等待時間，並具 404 自動備援切換與 429/5xx 指數退避重試機制。
+4. 完整保留全 24 題題庫（選擇題 1～20 題 + 計算題 4 小題）、防暴雷標準答案遮罩、
    四階段 AI 蘇格拉底式教學邏輯（自動偵測 [MASTERED] 解鎖答案）與三步驟摺疊引導參考區。
-4. 完整相容 Streamlit 深色模式與淺色模式，並預留頂部工具列安全間距防止上方元素被裁切。
 """
 
 import json
@@ -15,7 +16,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import streamlit as st
 
@@ -698,12 +699,25 @@ def build_system_instruction(q: Dict) -> str:
    「這題訂正大功告成！請在左側選單點選下一題繼續前進。」"""
 
 
-def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple[bool, str]:
+def format_streaming_preview(raw_text: str) -> str:
+    """串流顯示預覽時隱藏開頭可能出現的 [MASTERED] 控制標籤，避免畫面閃爍。"""
+    stripped = raw_text.lstrip()
+    if stripped and len(stripped) < len("[MASTERED]") and "[MASTERED]".startswith(stripped):
+        return ""
+    return raw_text.replace("[MASTERED]", "").lstrip()
+
+
+def call_gemini_api(
+    q: Dict,
+    history: List[Dict],
+    on_chunk: Optional[Callable[[str], None]] = None,
+    max_retries: int = 2,
+) -> Tuple[bool, str]:
     """
-    在伺服器端以純標準庫 urllib.request 呼叫 Google Gemini API，
-    預設使用 gemini-3.8-flash，並內建：
-    1. HTTP 404 自動備援切換可用模型（避開已停用的 gemini-2.5-flash）。
-    2. HTTP 429 / 5xx 指數退避重試機制。
+    在伺服器端以純標準庫 urllib.request 呼叫 Google Gemini API（支援 SSE 即時串流輸出）：
+    1. 預設優先使用極速低延遲模型 gemini-3.5-flash-lite（官方取代 gemini-2.5-flash）。
+    2. 對 Gemini 3.x/4.x 強制設定 thinkingLevel = "LOW"，大幅壓低思考等待時間並維持數理準度。
+    3. 支援 HTTP 404 自動備援切換模型，以及 HTTP 429 / 5xx 短延遲重試。
     """
     api_key, _ = get_effective_api_key()
     if not api_key:
@@ -712,16 +726,16 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
             "⚠️ 尚未偵測到 Gemini API Key。若老師正在部署 Streamlit Cloud，請至後台 **Settings → Secrets** 設定 `GEMINI_API_KEY`；若在本機端測試，可於左側「🔑 設定金鑰（選填）」暫時填入。",
         )
 
-    # 組合候選模型清單（自動移除可能誤填的 models/ 前綴，並提供備援清單防止 404）
+    # 組合候選模型清單（高速模型 gemini-3.5-flash-lite 排最優先）
     configured_model = get_server_secret("GEMINI_MODEL", "").replace("models/", "").strip()
     cached_model = st.session_state.get("active_gemini_model", "").strip()
     candidate_models: List[str] = []
     for m in [
         cached_model,
         configured_model,
-        "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
     ]:
         if m and m not in candidate_models:
             candidate_models.append(m)
@@ -734,48 +748,72 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
         for msg in history
     ]
 
-    # 依 Gemini 3.x 官方遷移規範：移除 temperature 等舊取樣參數，並預留足夠輸出 token 額度
-    payload = {
-        "systemInstruction": {"parts": [{"text": build_system_instruction(q)}]},
-        "contents": contents,
-        "generationConfig": {
-            "maxOutputTokens": 4096,
-        },
-    }
-    encoded_body = json.dumps(payload).encode("utf-8")
-
     last_error_msg = "⚠️ AI 教練暫時忙碌中，請稍後再試。"
 
     for model_name in candidate_models:
+        # 針對不同世代模型設定最佳化低延遲 generationConfig
+        gen_config: Dict = {"maxOutputTokens": 1536}
+        if model_name.startswith(("gemini-3", "gemini-4")):
+            # LOW 思考層級：全系列 Gemini 3/4 皆相容，兼顧約 1~3 秒高速回覆與國中數理準確度
+            gen_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
+
+        payload = {
+            "systemInstruction": {"parts": [{"text": build_system_instruction(q)}]},
+            "contents": contents,
+            "generationConfig": gen_config,
+        }
+        encoded_body = json.dumps(payload).encode("utf-8")
+
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_name}:generateContent?key={api_key}"
+            f"{model_name}:streamGenerateContent?alt=sse"
         )
 
         for attempt in range(max_retries + 1):
             req = urllib.request.Request(
                 endpoint,
                 data=encoded_body,
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=35) as resp:
-                    resp_data = json.loads(resp.read().decode("utf-8"))
-                    candidates = resp_data.get("candidates", [])
-                    if not candidates:
-                        return False, "⚠️ AI 沒有回傳內容，請換個說法再試一次！"
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    # 過濾思考型模型的內部 thought 區塊，僅保留要呈現給學生的正文
-                    visible_parts = [p.get("text", "") for p in parts if not p.get("thought")]
-                    reply_text = "".join(visible_parts).strip()
-                    if not reply_text:
-                        reply_text = "".join(p.get("text", "") for p in parts).strip()
-                    if not reply_text:
-                        return False, "⚠️ AI 回傳的文字為空，請重新發送一次試試看！"
-                    # 記住此次成功的模型，後續對話直接沿用
-                    st.session_state.active_gemini_model = model_name
-                    return True, reply_text
+                full_text = ""
+                with urllib.request.urlopen(req, timeout=22) as resp:
+                    for raw_line in resp:
+                        line = raw_line.decode("utf-8", errors="ignore").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            continue
+                        try:
+                            chunk_data = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+
+                        candidates = chunk_data.get("candidates", [])
+                        if not candidates:
+                            continue
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        chunk_piece = "".join(
+                            p.get("text", "") for p in parts if not p.get("thought")
+                        )
+                        if chunk_piece:
+                            full_text += chunk_piece
+                            if on_chunk is not None:
+                                preview = format_streaming_preview(full_text)
+                                if preview:
+                                    on_chunk(preview + " ▌")
+
+                reply_text = full_text.strip()
+                if not reply_text:
+                    return False, "⚠️ AI 沒有回傳內容，請換個說法再試一次！"
+
+                st.session_state.active_gemini_model = model_name
+                return True, reply_text
 
             except urllib.error.HTTPError as e:
                 status_code = e.code
@@ -786,7 +824,7 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
                 except Exception:
                     pass
 
-                # 若該模型不存在或已停用（HTTP 404），立刻改試下一個備援模型
+                # 若該模型不存在或已停用（HTTP 404），立刻切換下一個備援模型
                 if status_code == 404:
                     if st.session_state.get("active_gemini_model") == model_name:
                         st.session_state.active_gemini_model = ""
@@ -797,7 +835,7 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
                     break
 
                 if status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
-                    time.sleep(2**attempt)
+                    time.sleep(attempt + 1)
                     continue
                 if status_code == 429:
                     return False, "⚠️ 目前同時間使用的同學較多，AI 教練稍忙中，請等 5 秒後再發送一次！"
@@ -810,9 +848,9 @@ def call_gemini_api(q: Dict, history: List[Dict], max_retries: int = 3) -> Tuple
 
             except Exception:
                 if attempt < max_retries:
-                    time.sleep(2**attempt)
+                    time.sleep(attempt + 1)
                     continue
-                return False, "⚠️ 網路連線暫時不穩定，請稍後再發送一次！"
+                return False, "⚠️ 網路連線暫時逾時或不穩定，請再按一次發送！"
 
     return False, last_error_msg
 
@@ -1029,7 +1067,9 @@ with st.sidebar:
 
     # 伺服器連線狀態與選填金鑰區（供本機離線測試用，絕不顯示伺服器 Secrets 金鑰）
     _, key_source_label = get_effective_api_key()
-    st.caption(f"🟢 連線狀態：{key_source_label}")
+    active_model = st.session_state.get("active_gemini_model", "")
+    model_hint = f"（{active_model}）" if active_model else ""
+    st.caption(f"🟢 連線狀態：{key_source_label}{model_hint}")
     with st.expander("🔑 設定金鑰（選填）", expanded=False):
         st.caption(
             "老師已透過伺服器 Secrets 設定金鑰時，學生不需填寫即可直接對話；"
@@ -1112,11 +1152,16 @@ with chat_box:
         with st.chat_message(role_name, avatar=avatar):
             st.markdown(msg["text"])
 
-    # 若剛送出學生回答，於對話區即時顯示 AI 思考中狀態並呼叫後端 Gemini API
+    # 若剛送出學生回答，於對話區以 SSE 串流方式即時逐字輸出 AI 回覆
     if st.session_state.awaiting_ai:
         with st.chat_message("assistant", avatar="🤖"):
-            with st.spinner("AI 教練思考中..."):
-                ok, raw_reply = call_gemini_api(current_q, current_history)
+            stream_placeholder = st.empty()
+            stream_placeholder.markdown("⏳ *AI 教練正在整理提示...*")
+            ok, raw_reply = call_gemini_api(
+                current_q,
+                current_history,
+                on_chunk=stream_placeholder.markdown,
+            )
 
         clean_reply = raw_reply
         if ok and "[MASTERED]" in raw_reply:
@@ -1130,6 +1175,7 @@ with chat_box:
                     "🎉",
                 )
 
+        stream_placeholder.markdown(clean_reply)
         st.session_state.chat_histories[current_qid].append(
             {"role": "model", "text": clean_reply}
         )
