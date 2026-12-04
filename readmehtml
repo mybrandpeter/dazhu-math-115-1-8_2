@@ -1,0 +1,14 @@
+# 作業三步引導自主訂正 Web App（數理專業版）
+**大竹國中 115 學年度第 2 次段考 8 年級數學科**
+
+## 系統特色
+- **蘇格拉底式四階段 AI 引導教練**：串接 `gemini-2.5-flash`，循序引導學生拆解題意，絕不直接暴雷給答案；推導正確時自動解鎖標準答案並邀請挑戰平行類似題。
+- **防暴雷標準答案遮罩**：標準答案預設為模糊遮蔽狀態，學生完成自主推導或手動點擊解鎖才會顯示。
+- **完整 24 題三步引導資料庫**：內建選擇題第 1～20 題與計算題第 1(1)、1(2)、2(1)、2(2) 題之破題關鍵詞、核心公式與拆解式引導問句。
+- **零後端單檔架構**：純 HTML + Tailwind CSS + KaTeX + Vanilla JS，可直接部署於 GitHub Pages 免費靜態託管。
+
+## GitHub Pages 發布與使用說明
+1. 將 `index.html` 與 `README.md` 上傳至您的公開 GitHub Repository 根目錄。
+2. 前往 Repository 的 **Settings → Pages**，在 **Build and deployment** 選擇 **Deploy from a branch**，分支選擇 `main`、資料夾選擇 `/ (root)` 後點擊 **Save**。
+3. 等待約 1～2 分鐘，即可透過 `https://<您的帳號>.github.io/<專案名稱>/` 分享給學生使用。
+4. **API Key 使用提醒**：在外部公開網頁（GitHub Pages）使用時，請點擊右上角「🔑 設定金鑰（選填）」貼上 Google Gemini API Key（金鑰僅儲存於使用者瀏覽器的 `localStorage`，切勿直接寫死在公開的 `index.html` 原始碼中，以免遭 GitHub 爬蟲偵測自動停用）。
