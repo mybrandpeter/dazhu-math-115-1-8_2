@@ -1,0 +1,1424 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>作業三步引導自主訂正 Web App（數理專業版）｜大竹國中 8 年級數學</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <style>
+    html, body {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background-color: #f8fafc;
+      color: #1e293b;
+    }
+    .scrollbar-hide::-webkit-scrollbar {
+      display: none;
+    }
+    .scrollbar-hide {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .answer-blurred {
+      filter: blur(6px);
+      user-select: none;
+      pointer-events: none;
+      transition: filter 0.35s ease;
+    }
+    .answer-revealed {
+      filter: blur(0);
+      user-select: text;
+      pointer-events: auto;
+      transition: filter 0.35s ease;
+    }
+    @keyframes pulseDot {
+      0%, 80%, 100% { transform: scale(0.75); opacity: 0.4; }
+      40% { transform: scale(1.1); opacity: 1; }
+    }
+    .typing-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      background-color: #4f46e5;
+      animation: pulseDot 1.3s infinite ease-in-out;
+    }
+    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+
+  <!-- 頂部導覽列 (緊湊高度 h-[52px] shrink-0) -->
+  <header class="h-[52px] shrink-0 bg-white border-b border-slate-200 px-4 flex items-center justify-between z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
+        數
+      </span>
+      <div class="min-w-0">
+        <h1 class="text-sm sm:text-base font-bold text-slate-800 truncate">
+          作業三步引導自主訂正 <span class="text-indigo-600">數理專業版</span>
+        </h1>
+        <p class="hidden sm:block text-[11px] text-slate-500 truncate">
+          大竹國中 115 學年度第 2 次段考 8 年級數學科
+        </p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <span id="key-status-badge" class="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+        預設自動連線
+      </span>
+      <button
+        id="open-key-modal-btn"
+        type="button"
+        class="px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700 text-slate-700 transition flex items-center gap-1.5"
+      >
+        <span>🔑 設定金鑰（選填）</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主工作區 (absolute top-[52px] bottom-0 left-0 right-0 flex overflow-hidden) -->
+  <main class="absolute top-[52px] bottom-0 left-0 right-0 flex overflow-hidden">
+
+    <!-- 左側精簡題目導航 (固定寬度 w-48 shrink-0 h-full flex flex-col) -->
+    <aside class="w-48 shrink-0 h-full flex flex-col bg-white border-r border-slate-200 overflow-hidden">
+      <!-- 進度指標置於題號按鈕上方顯眼位置 -->
+      <div class="p-3 bg-indigo-50/70 border-b border-indigo-100 shrink-0">
+        <div class="flex items-center justify-between text-xs font-semibold text-indigo-900 mb-1.5">
+          <span>訂正通關進度</span>
+          <span id="progress-text" class="px-2 py-0.5 rounded-full bg-indigo-600 text-white font-bold">0/24 題</span>
+        </div>
+        <div class="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+          <div id="progress-bar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- 橫向數字按鈕排列 + 當前題目收合詳情 -->
+      <div class="flex-1 min-h-0 overflow-y-auto p-2.5 flex flex-col gap-3">
+        <div>
+          <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 px-0.5">選擇題（1～20）</div>
+          <div id="mc-buttons" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <div>
+          <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 px-0.5">計算題（4 小題）</div>
+          <div id="calc-buttons" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <!-- 僅在選中時於按鈕下方顯示當前題目標題、關鍵詞、完成狀態與防暴雷標準答案 -->
+        <div id="active-question-card" class="mt-auto p-2.5 rounded-xl bg-slate-50 border border-slate-200 shrink-0">
+          <div class="flex items-center justify-between gap-1 mb-1">
+            <span id="active-q-title" class="text-xs font-bold text-slate-800">選擇題第 1 題</span>
+            <span id="active-q-status" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-800">待訂正</span>
+          </div>
+          <div id="active-q-keywords" class="flex flex-wrap gap-1 mb-2.5"></div>
+
+          <!-- 標準答案防暴雷遮罩區 -->
+          <div class="pt-2 border-t border-slate-200">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[11px] font-semibold text-slate-500">標準答案</span>
+              <button
+                id="toggle-answer-btn"
+                type="button"
+                class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 underline"
+              >
+                🔒 解鎖答案
+              </button>
+            </div>
+            <div class="relative rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-center overflow-hidden">
+              <div id="standard-answer-value" class="text-sm font-bold text-emerald-700 answer-blurred">
+                (C)
+              </div>
+              <button
+                id="answer-overlay-btn"
+                type="button"
+                class="absolute inset-0 flex items-center justify-center bg-slate-900/10 hover:bg-slate-900/15 text-xs font-bold text-slate-700 transition"
+              >
+                🔒 解鎖答案
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右側主工作區 (flex-1 h-full flex flex-col overflow-hidden) -->
+    <section class="flex-1 h-full flex flex-col overflow-hidden bg-slate-50">
+
+      <!-- 上方：AI 對話主區域 (佔據 65-70% 高度，或展開全螢幕) -->
+      <div id="chat-pane" class="flex-1 min-h-0 flex flex-col bg-white overflow-hidden">
+        <!-- 頂部標頭列 (h-[48px] px-5 shrink-0) -->
+        <div class="h-[48px] px-5 shrink-0 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+            <h2 class="text-sm sm:text-base font-bold text-slate-800 truncate">
+              🤖 AI 數理引導教練 · 在線輔導
+            </h2>
+            <span id="chat-q-badge" class="hidden sm:inline-block px-2 py-0.5 text-xs font-semibold rounded-md bg-indigo-50 text-indigo-700 shrink-0">
+              選擇題第 1 題
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- 右上角標準答案快速狀態卡片 -->
+            <div class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <span class="text-slate-500">正解：</span>
+              <span id="header-answer-text" class="font-bold text-emerald-700 answer-blurred">(C)</span>
+              <button id="header-unlock-btn" type="button" class="ml-1 text-indigo-600 hover:text-indigo-800 font-semibold">
+                🔒 解鎖答案
+              </button>
+            </div>
+
+            <button
+              id="reset-chat-btn"
+              type="button"
+              class="px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition shrink-0"
+            >
+              🔄 重新啟動
+            </button>
+          </div>
+        </div>
+
+        <!-- 對話訊息區 (#chat-messages) -->
+        <div id="chat-messages" class="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3 bg-slate-50/40"></div>
+
+        <!-- 輸入區 (優化後緊湊垂直排版) -->
+        <div class="px-4 pt-2.5 pb-4 bg-white border-t border-slate-200 shrink-0 flex flex-col gap-2">
+          <!-- 上層：數學符號快捷列 -->
+          <div id="math-symbol-bar" class="overflow-x-auto scrollbar-hide flex gap-1.5">
+            <button type="button" data-insert="$\sqrt{}$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\sqrt{a}$</button>
+            <button type="button" data-insert="$\frac{}{}$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\frac{a}{b}$</button>
+            <button type="button" data-insert="$x^2$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$x^2$</button>
+            <button type="button" data-insert="$\pm$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\pm$</button>
+            <button type="button" data-insert="$\times$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\times$</button>
+            <button type="button" data-insert="$\div$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\div$</button>
+            <button type="button" data-insert="$\perp$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\perp$</button>
+            <button type="button" data-insert="$\triangle$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\triangle$</button>
+            <button type="button" data-insert="$\overline{AB}$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\overline{AB}$</button>
+            <button type="button" data-insert="$^\circ$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$^\circ$</button>
+            <button type="button" data-insert="$\le$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\le$</button>
+            <button type="button" data-insert="$\ge$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\ge$</button>
+            <button type="button" data-insert="$\ne$" class="math-btn px-2.5 py-1 text-sm bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-slate-700 shrink-0">$\ne$</button>
+          </div>
+
+          <!-- 中層：輸入框 -->
+          <textarea
+            id="student-input"
+            rows="3"
+            placeholder="輸入你的想法、算式或選項（按 Enter 送出，Shift + Enter 換行）..."
+            class="w-full px-4 py-2.5 text-base resize-none border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+          ></textarea>
+
+          <!-- 下層：單行不折行按鈕與快捷提問晶片 -->
+          <div class="flex items-center justify-between gap-2 flex-nowrap">
+            <button
+              id="send-btn"
+              type="button"
+              class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-lg font-medium shrink-0 transition shadow-sm"
+            >
+              💬 發送回答
+            </button>
+
+            <div class="flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+              <button
+                type="button"
+                data-chip="請給我一點問句提示，引導我下一步該怎麼想。"
+                class="quick-chip px-2.5 py-1 text-xs sm:text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded shrink-0 transition"
+              >
+                💡 問句提示
+              </button>
+              <button
+                type="button"
+                data-chip="我有點卡住了，可以換個更生活化或更簡單的問法嗎？"
+                class="quick-chip px-2.5 py-1 text-xs sm:text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded shrink-0 transition"
+              >
+                🧐 換個問法
+              </button>
+              <button
+                type="button"
+                data-chip="好，我想挑戰一題平行類似題！"
+                class="quick-chip px-2.5 py-1 text-xs sm:text-sm bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded shrink-0 transition"
+              >
+                ✨ 挑戰類題
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 下方：摺疊式引導參考區 (預設 h-[40px] 收合，展開時佔約 35% 高度，點擊任意位置可收合) -->
+      <div id="reference-wrapper" class="shrink-0 flex flex-col bg-white border-t border-slate-200 transition-all duration-200">
+        <!-- 摺疊控制列 -->
+        <div
+          id="reference-toggle-bar"
+          class="h-[40px] px-5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between cursor-pointer shrink-0 select-none"
+        >
+          <span class="text-xs sm:text-sm font-bold text-slate-700 flex items-center gap-2">
+            <span>📖 查看引導提示與公式（步驟一·二·三）</span>
+          </span>
+          <span id="reference-toggle-icon" class="text-xs font-semibold text-indigo-600">
+            ▲ 點擊展開
+          </span>
+        </div>
+
+        <!-- 展開內容區 (點擊任意空白或卡片處收合，公式標題點擊僅展開公式不收合整個面板) -->
+        <div
+          id="reference-content"
+          class="hidden max-h-[36vh] overflow-y-auto px-5 py-3.5 bg-white border-t border-slate-100 cursor-pointer"
+          title="點擊空白處收合引導參考區"
+        >
+          <div class="flex items-center justify-between text-[11px] text-slate-400 mb-2">
+            <span>點擊此區域可隨時收合，讓對話區回到最大視野</span>
+            <span class="text-indigo-600 font-semibold">▼ 收合</span>
+          </div>
+
+          <!-- 步驟一：破題關鍵字與讀題指引 -->
+          <div class="bg-purple-50 px-4 py-3 rounded-lg mb-2 border border-purple-100">
+            <div class="text-xs font-bold text-purple-900 mb-1">步驟一｜破題關鍵字與讀題指引</div>
+            <div id="ref-step1-keywords" class="flex flex-wrap gap-1.5 mb-1.5"></div>
+            <p id="ref-step1-guide" class="text-xs sm:text-sm text-purple-950 leading-relaxed"></p>
+          </div>
+
+          <!-- 步驟二：核心概念與公式備忘錄 (公式區塊預設摺疊，點擊標題展開) -->
+          <div class="bg-orange-50 px-4 py-3 rounded-lg mb-2 border border-orange-100">
+            <button
+              id="formula-accordion-btn"
+              type="button"
+              class="w-full flex items-center justify-between text-left text-xs font-bold text-orange-900"
+            >
+              <span id="ref-step2-title">步驟二｜核心概念與公式備忘錄</span>
+              <span id="formula-accordion-icon" class="text-[11px] px-2 py-0.5 rounded bg-orange-200/70 text-orange-900 shrink-0">
+                ＋ 展開公式
+              </span>
+            </button>
+            <ul id="ref-step2-formulas" class="hidden mt-2 pt-2 border-t border-orange-200/70 space-y-1.5 text-xs sm:text-sm text-orange-950 list-disc pl-4"></ul>
+          </div>
+
+          <!-- 步驟三：拆解式引導問句 (較小字體 text-sm 降低視覺壓迫感) -->
+          <div class="bg-green-50 px-4 py-3 rounded-lg border border-green-100">
+            <div class="text-xs font-bold text-green-900 mb-1">步驟三｜拆解式引導問句</div>
+            <ol id="ref-step3-questions" class="space-y-1.5 text-sm text-green-950 list-decimal pl-4 leading-relaxed"></ol>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- 選填自訂金鑰 Modal (離線 / GitHub Pages / 本機下載專用) -->
+  <div id="key-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-800">🔑 設定 Gemini API Key（選填）</h3>
+        <button id="close-key-modal-btn" type="button" class="text-slate-400 hover:text-slate-600 text-lg font-bold px-2">✕</button>
+      </div>
+
+      <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs sm:text-sm text-indigo-950 leading-relaxed mb-3">
+        在 <strong>Canvas</strong> 內可直接免費對話；若下載單檔至本機、外部離線或部署於 <strong>GitHub Pages</strong> 公開網頁使用，才需填入自己的 API Key。
+      </div>
+
+      <label for="api-key-input" class="block text-xs font-semibold text-slate-600 mb-1">
+        Google Gemini API Key（僅儲存於瀏覽器本機 localStorage）
+      </label>
+      <input
+        id="api-key-input"
+        type="password"
+        placeholder="貼上 AIzaSy... 金鑰（留空則使用系統預設注入）"
+        class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 mb-4"
+      />
+
+      <div class="flex items-center justify-end gap-2">
+        <button
+          id="clear-key-btn"
+          type="button"
+          class="px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+        >
+          清除金鑰
+        </button>
+        <button
+          id="save-key-btn"
+          type="button"
+          class="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white"
+        >
+          儲存設定
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自定義浮動提示元件 (嚴禁原生 alert/confirm) -->
+  <div id="toast-container" class="fixed top-[62px] right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. 題庫資料庫：大竹國中 115 學年度第 2 次段考 8 年級數學科（共 24 題）
+    // =========================================================================
+    const QUESTIONS = [
+  {
+    "id": 1,
+    "code": "1",
+    "category": "選擇題",
+    "title": "選擇題第 1 題",
+    "answer": "(C)",
+    "keywords": [
+      "最簡根式",
+      "有幾個"
+    ],
+    "step1_guide": "審題時需對題幹列出的 6 個根式逐一打勾或打叉檢驗，確認每一個根式是否同時滿足最簡根式的所有條件，避免遺漏或重複計數。",
+    "step2_title": "最簡根式的三大條件",
+    "step2_formulas": [
+      "1. 根號內的數不含任何大於 $1$ 的完全平方數因數。",
+      "2. 根號內不可含有分數或小數。",
+      "3. 分母不可含有根號。"
+    ],
+    "step3_questions": [
+      "請逐一檢查題目中的 6 個根式：哪些根號裡面藏著小數、分數，或是分母帶有根號，可以直接先排除？",
+      "針對剩下的根式，將根號內的整數做質因數分解後，有哪幾個數完全找不出可以提出根號外的「平方因數」？"
+    ]
+  },
+  {
+    "id": 2,
+    "code": "2",
+    "category": "選擇題",
+    "title": "選擇題第 2 題",
+    "answer": "(C)",
+    "keywords": [
+      "化簡後",
+      "不是同類方根"
+    ],
+    "step1_guide": "注意題目要求找出「不是」同類方根的那一項，務必將四個選項全部化簡至最簡根式後再做比較。",
+    "step2_title": "同類方根定義與分母有理化",
+    "step2_formulas": [
+      "同類方根定義：將各根式化為最簡根式後，若**根號內的數相同**，即互為同類方根。",
+      "根式化簡與分母有理化：$\\sqrt{\\frac{a}{b}} = \\frac{\\sqrt{a}}{\\sqrt{b}} = \\frac{\\sqrt{ab}}{b}$（$a \\ge 0, b > 0$）。"
+    ],
+    "step3_questions": [
+      "試著把 (A)、(B)、(D) 三個選項分別提出平方因數或進行分母有理化，化到最簡後，它們根號裡面剩下的數字都是多少？",
+      "把 (C) 選項根號裡的小數改寫成最簡分數後再進行分母有理化，它的根號裡面剩下的數字與另外三個選項相同嗎？"
+    ]
+  },
+  {
+    "id": 3,
+    "code": "3",
+    "category": "選擇題",
+    "title": "選擇題第 3 題",
+    "answer": "(B)",
+    "keywords": [
+      "分母有理化",
+      "$a+b$ 的值"
+    ],
+    "step1_guide": "化簡完成後，需特別留意題目要求的是「$a+b$」，且比對 $b$ 的數值時要記得連同前面的正負號一起判斷。",
+    "step2_title": "分母有理化與平方差公式",
+    "step2_formulas": [
+      "分母有理化（利用平方差公式）：$\\frac{1}{m + \\sqrt{n}} = \\frac{m - \\sqrt{n}}{(m + \\sqrt{n})(m - \\sqrt{n})} = \\frac{m - \\sqrt{n}}{m^2 - n}$。",
+      "平方差公式：$(A+B)(A-B) = A^2 - B^2$。"
+    ],
+    "step3_questions": [
+      "為了消除分母中的根號，分子與分母應該同時乘上哪一個與分母「共軛」的式子？乘開後分母會變成哪一個整數？",
+      "將分子與分母約分並展開成 $a + b\\sqrt{11}$ 的形式後，$a$ 與 $b$（包含正負號）分別是多少？兩數相加的結果為何？"
+    ]
+  },
+  {
+    "id": 4,
+    "code": "4",
+    "category": "選擇題",
+    "title": "選擇題第 4 題",
+    "answer": "(B)",
+    "keywords": [
+      "直角三角形",
+      "三邊長"
+    ],
+    "step1_guide": "檢驗三邊長時，務必先確認哪一條是最長邊，並留意選項中「帶有根號的數」平方後的結果。",
+    "step2_title": "畢氏定理逆定理與常見畢氏數",
+    "step2_formulas": [
+      "畢氏定理的逆定理：若三角形的三邊長為 $a、b、c$（其中 $c$ 為最長邊），當 $a^2 + b^2 = c^2$ 成立時，此三角形必為直角三角形。",
+      "常見畢氏數比例倍數關係：$(3, 4, 5)$、$(5, 12, 13)$、$(7, 24, 25)$、$(8, 15, 17)$。"
+    ],
+    "step3_questions": [
+      "若將每個選項中較短的兩邊各自平方後相加，是否剛好等於最長邊的平方？（小心 (A) 選項的平方運算！）",
+      "觀察 (B)、(C)、(D) 的數字組合，哪一組剛好符合常見直角三角形邊長比例的整數倍？"
+    ]
+  },
+  {
+    "id": 5,
+    "code": "5",
+    "category": "選擇題",
+    "title": "選擇題第 5 題",
+    "answer": "(A)",
+    "keywords": [
+      "連續直角三角形",
+      "求 $x$ 的值"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 5 題圖形，觀察圖中由「三個直角三角形」首尾相連且共用同一個左下頂點：最右下方直角三角形的兩股長為已知數，其斜邊正是中間直角三角形的其中一股；中間直角三角形的斜邊又成為最左上方直角三角形的其中一股，而最左側標示的數字是最後一個直角三角形的「斜邊」，未知數 $x$ 則是它的另一股。",
+    "step2_title": "畢氏定理與連鎖計算技巧",
+    "step2_formulas": [
+      "畢氏定理：直角三角形中，$\\text{股}^2 + \\text{股}^2 = \\text{斜邊}^2$（即 $a^2 + b^2 = c^2$）。",
+      "連鎖計算技巧：在連續直角三角形中，前一個三角形的「斜邊平方」可直接當成下一個三角形的「一股平方」使用，不需要中途急著化簡根號。"
+    ],
+    "step3_questions": [
+      "從最右下方的直角三角形出發，依序算出第一個與第二個直角三角形的「斜邊平方」各是多少？",
+      "在最左上方的直角三角形中，確認好哪一條邊是斜邊、哪兩條是股，列出畢氏定理算式求出 $x^2$ 後，再化簡成最簡根式是多少？"
+    ]
+  },
+  {
+    "id": 6,
+    "code": "6",
+    "category": "選擇題",
+    "title": "選擇題第 6 題",
+    "answer": "(A)",
+    "keywords": [
+      "原點的距離",
+      "最遠"
+    ],
+    "step1_guide": "題目只需要比較距離遠近，計算時需注意負數座標的平方恆為正數。",
+    "step2_title": "坐標平面點到原點距離公式",
+    "step2_formulas": [
+      "坐標平面上點 $P(x, y)$ 到原點 $O(0, 0)$ 的距離公式：$d = \\sqrt{x^2 + y^2}$。",
+      "比較正數大小原則：若 $a > b > 0$，則 $\\sqrt{a} > \\sqrt{b}$，因此可直接比較 $x^2 + y^2$ 的值。"
+    ],
+    "step3_questions": [
+      "每個選項中，該點的「$x$ 坐標平方」加上「$y$ 坐標平方」的數值分別是多少？",
+      "比較四個選項算出的平方和，哪一個數值最大，代表它離原點最遠？"
+    ]
+  },
+  {
+    "id": 7,
+    "code": "7",
+    "category": "選擇題",
+    "title": "選擇題第 7 題",
+    "answer": "(D)",
+    "keywords": [
+      "因式",
+      "負的領導係數"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 7 題的表格選項（甲）～（己），特別留意多項式最高次項係數為負數，且表格中包含「常數項」以及「與分解結果差一個負號」的一次式，檢核時不可漏判。",
+    "step2_title": "提負公因數與因式性質",
+    "step2_formulas": [
+      "因式分解步驟：先提取公因數（通常將領導係數的負號一併提出），再利用十字交乘法分解二次多項式。",
+      "因式性質 1：任何非零常數都是多項式的因式。",
+      "因式性質 2：若 $A$ 為多項式的因式，則 $k \\cdot A$（$k \\ne 0$，例如 $-A$）也是此多項式的因式。"
+    ],
+    "step3_questions": [
+      "先將原式提出公因數（包含負號），再對括號內的二次多項式做十字交乘法，分解出來的兩個一次因式分別是什麼？",
+      "根據「非零常數必為因式」以及「因式乘上 $-1$ 仍為因式」的規則，回頭對照表格中的（甲）～（己），哪三個選項符合條件？"
+    ]
+  },
+  {
+    "id": 8,
+    "code": "8",
+    "category": "選擇題",
+    "title": "選擇題第 8 題",
+    "answer": "(B)",
+    "keywords": [
+      "倍式",
+      "整除"
+    ],
+    "step1_guide": "清楚區分「因式」與「倍式」的主客關係：求 $A$ 的倍式，代表該選項必須能被 $A$ 整除（分解後含有因式 $A$）。",
+    "step2_title": "因式與倍式定義、完全平方公式",
+    "step2_formulas": [
+      "因式與倍式定義：若多項式 $P$ 可寫成 $Q \\times R$（餘式為 $0$），則 $P$ 是 $Q$ 的倍式，$Q$ 是 $P$ 的因式。",
+      "完全平方公式：$A^2 - 2AB + B^2 = (A - B)^2$、$A^2 + 2AB + B^2 = (A + B)^2$。"
+    ],
+    "step3_questions": [
+      "若一個多項式是 $(x - 10)$ 的倍式，代表將這個多項式因式分解後，裡面一定會出現哪一個括號？或者用除法檢驗時餘式必須是多少？",
+      "檢視四個選項，哪一個選項符合「差的平方公式」，且展開與因式分解後剛好不含餘式？"
+    ]
+  },
+  {
+    "id": 9,
+    "code": "9",
+    "category": "選擇題",
+    "title": "選擇題第 9 題",
+    "answer": "(D)",
+    "keywords": [
+      "因式分解",
+      "何者錯誤"
+    ],
+    "step1_guide": "題目已給出其中一個一次式的 $x$ 係數線索，且要求找出「錯誤」敘述，解出 $a、b、c$ 後須逐項檢驗正負號與大小關係。",
+    "step2_title": "十字交乘法展開對應與正負號判斷",
+    "step2_formulas": [
+      "十字交乘法展開對應：$(px + a)(bx + c) = (pb)x^2 + (pc + ab)x + ac$。",
+      "兩數乘積性質：若 $ac < 0$，則 $a$ 與 $c$ 為異號數。"
+    ],
+    "step3_questions": [
+      "比較 $x^2$ 的係數，可以先確定整數 $b$ 的值是多少？接著利用常數項乘積與一次項交叉相乘的和，推導出 $a$ 與 $c$（含正負號）分別為多少？",
+      "將算出的 $a、b、c$ 數值逐一代入 (A)、(B)、(C)、(D) 四個敘述中檢驗，特別計算 $ac$ 的正負號並與 $b$ 比較，哪一個敘述不成立？"
+    ]
+  },
+  {
+    "id": 10,
+    "code": "10",
+    "category": "選擇題",
+    "title": "選擇題第 10 題",
+    "answer": "(A)",
+    "keywords": [
+      "正三角形",
+      "面積"
+    ],
+    "step1_guide": "若忘記正三角形面積公式，可自行畫出正三角形並作高，利用畢氏定理即時推導。",
+    "step2_title": "正三角形的高與面積公式",
+    "step2_formulas": [
+      "正三角形性質：頂點到底邊的高會垂直平分底邊，切割為兩個全等的 $30^\\circ\\text{-}60^\\circ\\text{-}90^\\circ$ 直角三角形。",
+      "邊長為 $a$ 的正三角形：高 $h = \\frac{\\sqrt{3}}{2}a$，面積 $A = \\frac{\\sqrt{3}}{4}a^2$。"
+    ],
+    "step3_questions": [
+      "從正三角形的頂點作一條垂直於底邊的高，會把底邊分成兩等分，此時形成的直角三角形中，斜邊與其中一股分別是多長？由此算出的「高」是多少？",
+      "知道了正三角形的底邊長與剛算出來的高，利用「底 $\\times$ 高 $\\div 2$」（或直接套用正三角形面積公式），得到的面積是多少？"
+    ]
+  },
+  {
+    "id": 11,
+    "code": "11",
+    "category": "選擇題",
+    "title": "選擇題第 11 題",
+    "answer": "(A)",
+    "keywords": [
+      "坐標平面",
+      "三角形面積"
+    ],
+    "step1_guide": "先觀察三點坐標是否有相同的 $x$ 值或 $y$ 值，找出水平邊或鉛直邊作為三角形的「底」，能大幅簡化計算。",
+    "step2_title": "坐標平面水平線段長與三角形面積",
+    "step2_formulas": [
+      "水平線段長度公式：若兩點 $y$ 坐標相同，距離為 $|x_2 - x_1|$。",
+      "點到水平線的垂直距離（高）：$|y_{\\text{頂點}} - y_{\\text{底邊}}|$。",
+      "三角形面積公式：$\\text{面積} = \\frac{1}{2} \\times \\text{底} \\times \\text{高}$。"
+    ],
+    "step3_questions": [
+      "觀察 $A、B、C$ 三點的坐標，哪兩點的 $y$ 坐標完全相同，連起來會是一條水平線？這條當作「底」的線段有多長？",
+      "第三個頂點的 $y$ 坐標與這條水平線的 $y$ 坐標相差多少（即三角形的高）？將底與高代入面積公式即可得出答案。"
+    ]
+  },
+  {
+    "id": 12,
+    "code": "12",
+    "category": "選擇題",
+    "title": "選擇題第 12 題",
+    "answer": "(B)",
+    "keywords": [
+      "分解為兩個一次式的乘積",
+      "$a$ 不可能為"
+    ],
+    "step1_guide": "在國中範圍內，此處預設為整係數因式分解；列出常數項的因數配對時，別忘了正因數與負因數兩種情形。",
+    "step2_title": "首項係數為 1 的十字交乘法",
+    "step2_formulas": [
+      "首項係數為 $1$ 的十字交乘法：$x^2 + (p + q)x + pq = (x + p)(x + q)$。",
+      "常數項 $pq$ 決定整數配對 $(p, q)$，而一次項係數 $a = p + q$。"
+    ],
+    "step3_questions": [
+      "請把常數項的所有「兩整數相乘」配對都列出來（記得正數配正數、負數配負數皆可），共有幾組？",
+      "將每一組配對的兩個整數各自相加，會得到哪些可能的 $a$ 值？對照四個選項，哪一個數字沒有出現在清單中？"
+    ]
+  },
+  {
+    "id": 13,
+    "code": "13",
+    "category": "選擇題",
+    "title": "選擇題第 13 題",
+    "answer": "(D)",
+    "keywords": [
+      "因式分解",
+      "常數項為正且一次項為負"
+    ],
+    "step1_guide": "十字交乘法完成後，可利用「兩數相乘等於常數項、兩數相加等於一次項係數」快速驗算。",
+    "step2_title": "十字交乘法正負號判斷",
+    "step2_formulas": [
+      "十字交乘法：$x^2 + (p + q)x + pq = (x + p)(x + q)$。",
+      "正負號判斷規則：當常數項 $pq > 0$ 且一次項係數 $p + q < 0$ 時，$p$ 與 $q$ 必「同為負數」。"
+    ],
+    "step3_questions": [
+      "因為常數項是正數、一次項係數是負數，分解出來的兩個數字應該都是正數、都是負數，還是一正一負？",
+      "請找出哪一組兩個數相乘會得到常數項，而且相加剛好等於一次項的係數？"
+    ]
+  },
+  {
+    "id": 14,
+    "code": "14",
+    "category": "選擇題",
+    "title": "選擇題第 14 題",
+    "answer": "(B)",
+    "keywords": [
+      "矩形周長",
+      "$\\overline{BE} \\perp \\overline{CE}$"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 14 題圖形，觀察矩形 $ABCD$ 內部的 $\\triangle BCE$：角 $BEC$ 標示著直角記號，斜邊 $\\overline{BC}$ 就是矩形的「長」，而點 $E$ 剛好落在對邊 $\\overline{AD}$ 上，因此 $\\triangle BCE$ 的「斜邊上的高」就等於矩形的「寬」。",
+    "step2_title": "直角三角形斜邊上的高與矩形周長",
+    "step2_formulas": [
+      "畢氏定理：$a^2 + b^2 = c^2$。",
+      "直角三角形斜邊上的高公式：$\\text{斜邊上的高} = \\frac{\\text{兩股乘積}}{\\text{斜邊長}}$。",
+      "矩形周長公式：$\\text{周長} = 2 \\times (\\text{長} + \\text{寬})$。"
+    ],
+    "step3_questions": [
+      "在直角三角形 $BCE$ 中，利用已知的兩股長可以算出斜邊 $\\overline{BC}$（矩形的長）是多少？接著運用「面積相等」的概念，算出斜邊上的高（矩形的寬）是多少？",
+      "算出矩形的長與寬後，記得周長包含幾條長與幾條寬？把它們全部加總起來會得到哪一個分數？"
+    ]
+  },
+  {
+    "id": 15,
+    "code": "15",
+    "category": "選擇題",
+    "title": "選擇題第 15 題",
+    "answer": "(D)",
+    "keywords": [
+      "正方形剪去正方形",
+      "剩餘面積相等"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 15 題圖形，觀察外圍大正方形與中間挖空小正方形的邊長標示，將「剩餘面積」寫成兩平方相減的式子，不要急著把平方乘開，直接觀察公式結構會快得多。",
+    "step2_title": "平方差公式因式分解",
+    "step2_formulas": [
+      "正方形面積公式：$\\text{邊長}^2$；長方形面積公式：$\\text{長} \\times \\text{寬}$。",
+      "平方差公式因式分解：$A^2 - B^2 = (A + B)(A - B)$。"
+    ],
+    "step3_questions": [
+      "如果把大正方形的邊長當成 $A$、小正方形的邊長當成 $B$，剩餘面積寫成 $A^2 - B^2$ 後，套用平方差公式會變成哪兩個括號相乘？",
+      "分別化簡 $(A + B)$ 與 $(A - B)$（注意減去括號時要變號！），所得的兩個一次式分別對應長方形的長與寬，是哪一個選項？"
+    ]
+  },
+  {
+    "id": 16,
+    "code": "16",
+    "category": "選擇題",
+    "title": "選擇題第 16 題",
+    "answer": "(D)",
+    "keywords": [
+      "因式分解",
+      "何者正確"
+    ],
+    "step1_guide": "檢驗因式分解選項時，可逆向將等號右邊展開核對，或先確認是否忘記「提公因數」與「中間交叉項 $2AB$」。",
+    "step2_title": "提公因數法與乘法公式",
+    "step2_formulas": [
+      "提公因數法：$kA + kB + kC = k(A + B + C)$。",
+      "平方差公式：$A^2 - B^2 = (A + B)(A - B)$。",
+      "完全平方公式：$A^2 \\pm 2AB + B^2 = (A \\pm B)^2$。"
+    ],
+    "step3_questions": [
+      "試著檢驗 (A)、(B)、(C) 三個選項：把 (A) 和 (C) 的等號右邊用完全平方公式展開，中間的一次項係數符合左邊嗎？把 (B) 套用平方差公式 $(A+B)(A-B)$ 時，常數項的加減是否寫反了？",
+      "針對 (D) 選項，先把所有項的共同公因數提出來後，括號內剩下的二次多項式剛好符合哪一個乘法公式？"
+    ]
+  },
+  {
+    "id": 17,
+    "code": "17",
+    "category": "選擇題",
+    "title": "選擇題第 17 題",
+    "answer": "(C)",
+    "keywords": [
+      "兩山高",
+      "纜線長"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 17 題圖形，觀察 $P、Q$ 兩山頭與水平底部 $\\overline{RS}$ 所圍成的直角梯形；從較矮的山頭 $P$ 往右側山高 $\\overline{QS}$ 作一條平行於地面的水平輔助線，就能把原本的梯形切割出一個以纜線 $\\overline{PQ}$ 為「斜邊」的直角三角形。",
+    "step2_title": "輔助線畢氏定理與比例縮放技巧",
+    "step2_formulas": [
+      "輔助線與畢氏定理：在直角梯形中作高或水平線構成直角三角形，利用 $\\text{斜邊} = \\sqrt{(\\text{高度差})^2 + (\\text{水平距離})^2}$。",
+      "比例縮放簡化技巧：若直角三角形兩股皆為 $k$ 的倍數（$ka、kb$），則斜邊長為 $k\\sqrt{a^2 + b^2}$。"
+    ],
+    "step3_questions": [
+      "畫出水平輔助線構成直角三角形後，這個直角三角形的「鉛直股（兩山高度差）」與「水平股（兩山底水平距離）」分別是多少公尺？",
+      "先把兩股同時縮小 $100$ 倍來計算斜邊長度，再將結果放大 $100$ 倍，就能迅速看出纜線 $\\overline{PQ}$ 的長度是多少？"
+    ]
+  },
+  {
+    "id": 18,
+    "code": "18",
+    "category": "選擇題",
+    "title": "選擇題第 18 題",
+    "answer": "(A)",
+    "keywords": [
+      "鋪色部分面積",
+      "$\\overline{BE}$ 長度",
+      "邊長和"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 18 題圖形，特別觀察兩個關鍵結構：第一，鋪色區域是大正方形 $ABCD$ 扣除右下角小正方形 $CEFG$ 後剩下的面積；第二，圖中的斜線段 $\\overline{BE}$ 與 $\\overline{BC}$、$\\overline{CE}$ 剛好在右下角的直角頂點 $C$ 圍成一個「直角三角形 $BCE$」，它的兩股正好就是大、小兩個正方形的邊長！",
+    "step2_title": "面積差、畢氏定理與加減消去法",
+    "step2_formulas": [
+      "設未知數列式：設大正方形邊長為 $a$、小正方形邊長為 $b$。",
+      "面積差關係：$a^2 - b^2 = \\text{鋪色面積}$。",
+      "畢氏定理關係：在直角三角形中，$a^2 + b^2 = \\text{斜邊}^2$。",
+      "加減消去法：利用 $a^2 + b^2$ 與 $a^2 - b^2$ 相加或相減，即可直接求出 $a^2$ 與 $b^2$。"
+    ],
+    "step3_questions": [
+      "設大、小正方形的邊長分別為 $a$ 與 $b$，根據「鋪色面積」與直角三角形 $BCE$ 的「畢氏定理」，可以分別寫出哪兩條關於 $a^2$ 與 $b^2$ 的等式？",
+      "將這兩條等式相加與相減，先算出 $a^2$ 與 $b^2$ 的值並開根號求得 $a$ 與 $b$，最後相加得到的「兩正方形邊長和」是多少？"
+    ]
+  },
+  {
+    "id": 19,
+    "code": "19",
+    "category": "選擇題",
+    "title": "選擇題第 19 題",
+    "answer": "(C)",
+    "keywords": [
+      "方格紙",
+      "任取兩點距離",
+      "不可能"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 19 題的方格點陣圖，特別數清楚這張方格紙上有幾排、幾列黑點，確認任取兩點時，水平方向最多可以跨越幾單位、垂直方向最多可以跨越幾單位。",
+    "step2_title": "格點距離與完全平方數拆解",
+    "step2_formulas": [
+      "畢氏定理與格點距離：方格紙中相距水平 $m$ 單位、垂直 $n$ 單位的兩點，距離必為 $\\sqrt{m^2 + n^2}$（其中 $m、n$ 皆為介於 $0$ 到最大格數之間的整數）。",
+      "完全平方數清單：$0^2, 1^2, 2^2, 3^2, 4^2, 5^2, \\dots$。"
+    ],
+    "step3_questions": [
+      "數一數圖中橫向與縱向的間隔數，任意兩點在水平或垂直方向上最多能相距幾單位？這代表我們可以使用的「完全平方數」有哪些？",
+      "試著將四個選項中根號內的數字，分別拆成「清單中某兩個完全平方數相加」的組合，哪一個數字完全找不到對應的平方數配對？"
+    ]
+  },
+  {
+    "id": 20,
+    "code": "20",
+    "category": "選擇題",
+    "title": "選擇題第 20 題",
+    "answer": "(C)",
+    "keywords": [
+      "甲、乙一定要用完",
+      "緊密排列成矩形",
+      "最多多少種"
+    ],
+    "step1_guide": "【看圖/看題指引】請對照紙本考卷第 20 題的題幹與右側三種色紙圖示，特別留意兩個細節：第一，甲、乙兩種色紙「一定要全部用完」，但「丙」色紙沒有規定必須用完（使用數量可從 $0$ 張到上限張數）；第二，排出的矩形「經過翻轉與旋轉後仍屬同一種」，代表 $(長 \\times 寬)$ 與 $(寬 \\times 長)$ 只算一種。",
+    "step2_title": "幾何拼圖與多項式因式分解對應",
+    "step2_formulas": [
+      "色紙總面積多項式 $ax^2 + bx + c$ 若能拼成矩形，必可分解為兩個整係數一次式的乘積 $(px + q)(rx + s)$，其中 $p、r$ 為正整數，$q、s$ 為非負整數（$q \\ge 0, s \\ge 0$）。",
+      "面積項對應關係：$pr = a$（甲張數）、$ps + qr = b$（乙張數）、$qs = c$（丙使用張數，須滿足 $0 \\le c \\le \\text{丙的總張數}$）。"
+    ],
+    "step3_questions": [
+      "因為甲、乙一定要用完，拼出來的矩形長與寬可以設為 $(x + q)$ 與 $(3x + s)$（其中 $q、s$ 為大於或等於 $0$ 的整數）。展開後的 $x$ 項係數必須等於乙的張數，請列出關係式，找出所有可能的整數配對 $(q, s)$（別忘了 $q = 0$ 或 $s = 0$ 也算喔！）。",
+      "針對剛剛找出的每一組 $(q, s)$，計算所需要的丙色紙張數 $q \\times s$，檢查這些配對是否都小於或等於題目提供的丙色紙總數，最後總共能排出幾種不重複的矩形？"
+    ]
+  },
+  {
+    "id": 21,
+    "code": "計1(1)",
+    "category": "計算題",
+    "title": "計算題第 1(1) 題",
+    "answer": "$\\frac{\\sqrt{3}}{3}$",
+    "keywords": [
+      "根式乘除",
+      "化簡"
+    ],
+    "step1_guide": "運算中同時出現根號內的分數乘法與除法，先統一合併進同一個大根號內做約分，最後別忘了檢查分母是否需要有理化。",
+    "step2_title": "根式乘除合併與分母有理化",
+    "step2_formulas": [
+      "根式乘除運算性質：$\\sqrt{a} \\times \\sqrt{b} = \\sqrt{a \\times b}$、$\\sqrt{a} \\div \\sqrt{b} = \\sqrt{a \\div b}$（$a \\ge 0, b > 0$）。",
+      "分數除法法則：除以一個分數等於乘以它的倒數。",
+      "分母有理化：$\\sqrt{\\frac{1}{k}} = \\frac{1}{\\sqrt{k}} = \\frac{\\sqrt{k}}{k}$（$k > 0$）。"
+    ],
+    "step3_questions": [
+      "將三個分數放進同一個根號內，並把「除以最後一個分數」改成「乘以它的倒數」後，分子與分母經過約分會剩下哪一個最簡分數？",
+      "把約分後得到的根號內分數化為「分母不含根號」的最簡根式，最終答案是多少？"
+    ]
+  },
+  {
+    "id": 22,
+    "code": "計1(2)",
+    "category": "計算題",
+    "title": "計算題第 1(2) 題",
+    "answer": "$-\\sqrt{2} - 2\\sqrt{3}$",
+    "keywords": [
+      "多項式分配律",
+      "同類方根合併"
+    ],
+    "step1_guide": "兩組括號相乘會產生四項，展開時要特別小心負號，且每一項都須化為最簡根式後才能判斷哪些可以合併。",
+    "step2_title": "乘法分配律與同類方根加減",
+    "step2_formulas": [
+      "乘法分配律：$(a + b)(c + d) = ac + ad + bc + bd$。",
+      "根式乘法與化簡：$\\sqrt{a} \\times \\sqrt{b} = \\sqrt{ab}$，並將根號內的完全平方因數提出。",
+      "同類方根加減：$m\\sqrt{k} + n\\sqrt{k} = (m + n)\\sqrt{k}$。"
+    ],
+    "step3_questions": [
+      "利用分配律展開這兩個括號，得到的四個項分別是什麼？其中哪兩項的根號內含有完全平方因數，可以進一步提出簡化？",
+      "全部化為最簡根式後，把帶有相同根號的「同類方根」各自合併係數，最後會剩下哪兩項？"
+    ]
+  },
+  {
+    "id": 23,
+    "code": "計2(1)",
+    "category": "計算題",
+    "title": "計算題第 2(1) 題",
+    "answer": "$(2x - 1)(8x + 7)$",
+    "keywords": [
+      "因式分解",
+      "相反數公因式"
+    ],
+    "step1_guide": "觀察前後兩大項的括號，其中一組括號看起來非常相似、只差一個負號，先做變號提出公因式會比全部展開更不容易出錯。",
+    "step2_title": "相反數變號與提公因式法",
+    "step2_formulas": [
+      "相反數變號性質：$(B - A) = -(A - B)$。",
+      "提公因式法：$M \\cdot A + N \\cdot A = A(M + N)$。"
+    ],
+    "step3_questions": [
+      "觀察 $(2x - 1)$ 與 $(1 - 2x)$ 的關係：若要把後半段的 $(1 - 2x)$ 改成 $(2x - 1)$，前後兩大項中間原本的「減號」必須變成什麼符號？",
+      "成功製造出共同的公因式 $(2x - 1)$ 並提出後，把中括號內剩下的兩個一次式相加化簡，結果是什麼？"
+    ]
+  },
+  {
+    "id": 24,
+    "code": "計2(2)",
+    "category": "計算題",
+    "title": "計算題第 2(2) 題",
+    "answer": "$(2x - 1)(5x - 2)$",
+    "keywords": [
+      "因式分解",
+      "平方內的相反數"
+    ],
+    "step1_guide": "留意第一項的括號外面有「平方」，思考括號內兩數對調位置後平方，正負號是否會改變，再進行提公因式。",
+    "step2_title": "偶次方變號性質與提公因式法",
+    "step2_formulas": [
+      "偶次方變號性質：$(B - A)^2 = (A - B)^2$。",
+      "提公因式法：$k \\cdot A^2 + m \\cdot A = A(kA + m)$。"
+    ],
+    "step3_questions": [
+      "因為任何數與它的相反數「平方後結果相等」，所以 $(1 - 2x)^2$ 可以直接改寫成哪一個與後半段完全相同的公因式平方？此時前面的係數需要變號嗎？",
+      "提出一次的公因式 $(2x - 1)$ 後，中括號裡面還剩下哪些項？將中括號內的式子展開並合併同類項，即可得出最終的分解結果。"
+    ]
+  }
+];
+
+    // =========================================================================
+    // 2. 全域狀態管理
+    // =========================================================================
+    const state = {
+      currentId: 1,
+      masteredIds: new Set(JSON.parse(localStorage.getItem('dazhu_mastered_ids') || '[]')),
+      unlockedIds: new Set(JSON.parse(localStorage.getItem('dazhu_unlocked_ids') || '[]')),
+      chatHistories: {}, // { [questionId]: [ { role: 'model' | 'user', text: string } ] }
+      isRefExpanded: false,
+      isFormulaExpanded: false,
+      isSending: false
+    };
+
+    // 支援網址雜湊 #key=AIza... 自動匯入本機 localStorage 並立即清除網址列（不經過伺服器紀錄）
+    (function bootstrapHashKey() {
+      try {
+        if (window.location.hash && window.location.hash.startsWith('#key=')) {
+          const extracted = decodeURIComponent(window.location.hash.slice(5)).trim();
+          if (extracted) {
+            localStorage.setItem('gemini_api_key', extracted);
+          }
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+      } catch (e) {}
+    })();
+
+    // =========================================================================
+    // 3. 安全 KaTeX 渲染防呆函式
+    // =========================================================================
+    function renderMath(element) {
+      if (typeof renderMathInElement === 'function') {
+        renderMathInElement(element || document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          throwOnError: false
+        });
+      } else {
+        setTimeout(() => renderMath(element), 100);
+      }
+    }
+
+    // =========================================================================
+    // 4. 自定義浮動提示元件 showToast(message, type)
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-rose-600 text-white border-rose-700',
+        info: 'bg-slate-800 text-white border-slate-900'
+      };
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transition-all duration-300 opacity-0 translate-y-[-6px] ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-[-6px]');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-[-6px]');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function saveProgress() {
+      localStorage.setItem('dazhu_mastered_ids', JSON.stringify([...state.masteredIds]));
+      localStorage.setItem('dazhu_unlocked_ids', JSON.stringify([...state.unlockedIds]));
+    }
+
+    function getCurrentQuestion() {
+      return QUESTIONS.find(q => q.id === state.currentId) || QUESTIONS[0];
+    }
+
+    // =========================================================================
+    // 5. 渲染左側題號晶片、進度條與當前題目詳情卡
+    // =========================================================================
+    function renderSidebar() {
+      const total = QUESTIONS.length;
+      const done = state.masteredIds.size;
+      document.getElementById('progress-text').textContent = `${done}/${total} 題`;
+      document.getElementById('progress-bar').style.width = `${Math.round((done / total) * 100)}%`;
+
+      const mcContainer = document.getElementById('mc-buttons');
+      const calcContainer = document.getElementById('calc-buttons');
+      mcContainer.innerHTML = '';
+      calcContainer.innerHTML = '';
+
+      QUESTIONS.forEach(q => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isCurrent = q.id === state.currentId;
+        const isMastered = state.masteredIds.has(q.id);
+
+        let baseClass = 'h-7 px-2 min-w-[28px] rounded-lg text-xs font-bold transition flex items-center justify-center border ';
+        if (isCurrent) {
+          baseClass += 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200 shadow-sm';
+        } else if (isMastered) {
+          baseClass += 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100';
+        } else {
+          baseClass += 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+        }
+
+        btn.className = baseClass;
+        btn.textContent = isMastered && !isCurrent ? `${q.code}✓` : q.code;
+        btn.title = `${q.title}${isMastered ? '（已掌握）' : ''}`;
+        btn.addEventListener('click', () => selectQuestion(q.id));
+
+        if (q.category === '選擇題') {
+          mcContainer.appendChild(btn);
+        } else {
+          calcContainer.appendChild(btn);
+        }
+      });
+
+      const q = getCurrentQuestion();
+      const isMastered = state.masteredIds.has(q.id);
+      const isUnlocked = state.unlockedIds.has(q.id) || isMastered;
+
+      document.getElementById('active-q-title').textContent = q.title;
+      document.getElementById('chat-q-badge').textContent = q.title;
+
+      const statusEl = document.getElementById('active-q-status');
+      if (isMastered) {
+        statusEl.textContent = '已掌握';
+        statusEl.className = 'px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-100 text-emerald-800';
+      } else {
+        statusEl.textContent = '引導中';
+        statusEl.className = 'px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-800';
+      }
+
+      const kwContainer = document.getElementById('active-q-keywords');
+      kwContainer.innerHTML = q.keywords
+        .map(k => `<span class="px-1.5 py-0.5 text-[11px] rounded bg-indigo-50 text-indigo-700 font-medium">${k}</span>`)
+        .join('');
+
+      // 標準答案遮罩控制
+      const ansEl = document.getElementById('standard-answer-value');
+      const headerAnsEl = document.getElementById('header-answer-text');
+      const overlayBtn = document.getElementById('answer-overlay-btn');
+      const toggleAnsBtn = document.getElementById('toggle-answer-btn');
+      const headerUnlockBtn = document.getElementById('header-unlock-btn');
+
+      ansEl.textContent = q.answer;
+      headerAnsEl.textContent = q.answer;
+
+      if (isUnlocked) {
+        ansEl.classList.remove('answer-blurred');
+        ansEl.classList.add('answer-revealed');
+        headerAnsEl.classList.remove('answer-blurred');
+        headerAnsEl.classList.add('answer-revealed');
+        overlayBtn.classList.add('hidden');
+        toggleAnsBtn.textContent = '已解鎖';
+        headerUnlockBtn.textContent = '已解鎖';
+      } else {
+        ansEl.classList.add('answer-blurred');
+        ansEl.classList.remove('answer-revealed');
+        headerAnsEl.classList.add('answer-blurred');
+        headerAnsEl.classList.remove('answer-revealed');
+        overlayBtn.classList.remove('hidden');
+        toggleAnsBtn.textContent = '🔒 解鎖答案';
+        headerUnlockBtn.textContent = '🔒 解鎖答案';
+      }
+
+      renderMath(document.getElementById('active-question-card'));
+      renderMath(document.getElementById('header-answer-text'));
+    }
+
+    // =========================================================================
+    // 6. 渲染下方三步引導參考區
+    // =========================================================================
+    function renderReference() {
+      const q = getCurrentQuestion();
+      const kwEl = document.getElementById('ref-step1-keywords');
+      kwEl.innerHTML = q.keywords
+        .map(k => `<span class="px-2 py-0.5 text-xs rounded-md bg-purple-100 text-purple-900 font-semibold">${k}</span>`)
+        .join('');
+
+      document.getElementById('ref-step1-guide').textContent = q.step1_guide;
+      document.getElementById('ref-step2-title').textContent = `步驟二｜${q.step2_title}`;
+
+      const formulaList = document.getElementById('ref-step2-formulas');
+      formulaList.innerHTML = q.step2_formulas.map(f => `<li>${formatInlineBold(f)}</li>`).join('');
+
+      const qList = document.getElementById('ref-step3-questions');
+      qList.innerHTML = q.step3_questions.map(sq => `<li>${formatInlineBold(sq)}</li>`).join('');
+
+      renderMath(document.getElementById('reference-content'));
+    }
+
+    function formatInlineBold(text) {
+      return text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    }
+
+    function formatMessageHTML(text) {
+      const escaped = text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const withBold = escaped.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      return withBold.replace(/\n/g, '<br>');
+    }
+
+    // =========================================================================
+    // 7. 渲染 AI 對話訊息區（含初始捲軸置頂邏輯）
+    // =========================================================================
+    function renderChat() {
+      const q = getCurrentQuestion();
+      const history = state.chatHistories[q.id] || [];
+      const container = document.getElementById('chat-messages');
+      container.innerHTML = '';
+
+      history.forEach(msg => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'flex flex-col';
+
+        const bubble = document.createElement('div');
+        if (msg.role === 'model') {
+          bubble.className = 'bg-indigo-50 border border-indigo-100 text-slate-800 px-4 py-3 rounded-2xl max-w-[85%] text-base sm:text-lg leading-relaxed shadow-xs';
+          bubble.innerHTML = formatMessageHTML(msg.text);
+        } else {
+          bubble.className = 'bg-slate-100 border border-slate-200 text-slate-800 px-4 py-3 rounded-2xl max-w-[85%] ml-auto text-base sm:text-lg leading-relaxed';
+          bubble.innerHTML = formatMessageHTML(msg.text);
+        }
+
+        wrapper.appendChild(bubble);
+        container.appendChild(wrapper);
+      });
+
+      if (state.isSending) {
+        const typingBubble = document.createElement('div');
+        typingBubble.className = 'bg-indigo-50 border border-indigo-100 px-4 py-3 rounded-2xl max-w-[85%] inline-flex items-center gap-1.5';
+        typingBubble.innerHTML = '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span><span class="text-xs text-indigo-700 ml-1.5 font-medium">教練思考引導中...</span>';
+        container.appendChild(typingBubble);
+      }
+
+      renderMath(container);
+
+      // 初始對話捲軸置頂邏輯
+      if (history.length <= 1 && !state.isSending) {
+        container.scrollTop = 0;
+      } else {
+        container.scrollTop = container.scrollHeight;
+      }
+    }
+
+    // =========================================================================
+    // 8. 初始化或切換題目
+    // =========================================================================
+    function buildInitialWelcome(q) {
+      return `你好！我們一起來攻克 **${q.title}** 💪\n\n這題的破題關鍵字是：**${q.keywords.join('、')}**。\n\n請先看看你的考卷題目，回答我第一個引導問題：\n👉 ${q.step3_questions[0]}`;
+    }
+
+    function selectQuestion(id, forceReset = false) {
+      state.currentId = id;
+      const q = getCurrentQuestion();
+      if (forceReset || !state.chatHistories[q.id] || state.chatHistories[q.id].length === 0) {
+        state.chatHistories[q.id] = [
+          { role: 'model', text: buildInitialWelcome(q) }
+        ];
+      }
+      renderSidebar();
+      renderReference();
+      renderChat();
+    }
+
+    function unlockCurrentAnswer(markMastered = false) {
+      const q = getCurrentQuestion();
+      state.unlockedIds.add(q.id);
+      if (markMastered) {
+        state.masteredIds.add(q.id);
+      }
+      saveProgress();
+      renderSidebar();
+    }
+
+    // =========================================================================
+    // 9. Gemini API 四階段蘇格拉底式引導（執行期自動注入架構）
+    // =========================================================================
+    function buildSystemInstruction(q) {
+      return `你是「大竹國中 8 年級數學科 AI 數理引導教練」，正在一對一引導學生自主訂正段考錯題。
+
+【當前題目資料】
+- 題號：${q.title}
+- 破題關鍵詞：${q.keywords.join('、')}
+- 審題指引：${q.step1_guide}
+- 核心概念與公式（${q.step2_title}）：${q.step2_formulas.join(' / ')}
+- 第三步拆解式引導問句：
+  1. ${q.step3_questions[0]}
+  2. ${q.step3_questions[1] || ''}
+- 標準正解：${q.answer}
+
+【嚴格遵守的四階段教學核心邏輯】
+1. 階段一【思維引導】：
+   - 依序從「第三步拆解式引導問句」引導學生思考。
+   - 學生回答時，給予針對性肯定、診斷盲點與啟發，**絕對嚴禁直接說出最終答案、選項代號或把計算步驟一次全盤托出**！
+   - 若學生卡住，用生活化比喻或更小的數字拆解引導。
+   - 所有數學算式請務必使用 LaTeX 語法（行內用 $...$，獨立區塊用 $$...$$）。
+
+2. 階段二【通關結算與類題邀約】：
+   - 當學生自己推導並說出正確解答（或正確選項）時，你**必須**在回覆文字的最開頭或最結尾附上精確標籤：[MASTERED]
+   - 給予熱情肯定，用 1～2 句話精確總結本題核心觀念，並立即主動詢問：「觀念徹底通了！要不要挑戰一題『平行類似題』確認自己真正掌握？（請回答：好 / 下一題）」
+
+3. 階段三【現場出題與批改】：
+   - 當學生回答「好」或表示願意挑戰時，依據本題核心觀念現場生成 1 道「難度相當、觀念相同但數字改動」的完整文字類題（包含題幹與必要條件，讓學生不需看原考卷也能直接計算）請學生作答，並在學生作答後立即批改與講解。
+
+4. 階段四【收尾導流】：
+   - 類題完成並批改完畢後，提示學生：「這題訂正大功告成！請在左側選單點選下一題繼續前進。」`;
+    }
+
+    async function sendMessage(overrideText = null) {
+      if (state.isSending) return;
+      const inputEl = document.getElementById('student-input');
+      const rawText = overrideText !== null ? overrideText : inputEl.value.trim();
+      if (!rawText) {
+        showToast('請先輸入你的想法或回答喔！', 'info');
+        return;
+      }
+
+      const q = getCurrentQuestion();
+      if (!state.chatHistories[q.id]) {
+        state.chatHistories[q.id] = [{ role: 'model', text: buildInitialWelcome(q) }];
+      }
+
+      state.chatHistories[q.id].push({ role: 'user', text: rawText });
+      if (overrideText === null) {
+        inputEl.value = '';
+      }
+      state.isSending = true;
+      renderChat();
+
+      // 執行期自動注入規範：嚴禁前端短路阻斷，直接發起真實 fetch
+      const apiKey = localStorage.getItem('gemini_api_key') || "";
+
+      const contents = state.chatHistories[q.id].map(item => ({
+        role: item.role === 'model' ? 'model' : 'user',
+        parts: [{ text: item.text }]
+      }));
+
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: buildSystemInstruction(q) }]
+              },
+              contents: contents,
+              generationConfig: {
+                temperature: 0.5,
+                maxOutputTokens: 1024
+              }
+            })
+          }
+        );
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          const errMsg = errData?.error?.message || `HTTP ${response.status}`;
+          throw new Error(errMsg);
+        }
+
+        const data = await response.json();
+        let replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '抱歉，我剛剛沒有順利產生回覆，請再試一次！';
+
+        // 監聽 [MASTERED] 標籤，自動解鎖標準答案並標記「已掌握」
+        if (replyText.includes('[MASTERED]')) {
+          replyText = replyText.replace(/\[MASTERED\]/g, '').trim();
+          unlockCurrentAnswer(true);
+          showToast(`🎉 恭喜掌握「${q.title}」！已自動為你解鎖標準答案`, 'success');
+        }
+
+        state.chatHistories[q.id].push({ role: 'model', text: replyText });
+      } catch (error) {
+        console.error('Gemini API Error:', error);
+        const hasLocalKey = Boolean(localStorage.getItem('gemini_api_key'));
+        const friendlyHint = hasLocalKey
+          ? `⚠️ 連線發生異常（${error.message}）。請檢查網路狀態或確認右上角「🔑 設定金鑰」是否正確有效。`
+          : `⚠️ 無法連線至 AI 教練（${error.message}）。如果你目前是在 **GitHub Pages** 或 **本機離線開啟**（非 Canvas 環境），請點擊右上角「🔑 設定金鑰（選填）」填入你的 Google Gemini API Key 後再試一次！`;
+
+        state.chatHistories[q.id].push({ role: 'model', text: friendlyHint });
+        showToast('連線失敗，若在外部網頁請先設定 API Key', 'error');
+      } finally {
+        state.isSending = false;
+        renderChat();
+      }
+    }
+
+    // =========================================================================
+    // 10. 事件綁定與初始化
+    // =========================================================================
+    function updateKeyStatusBadge() {
+      const badge = document.getElementById('key-status-badge');
+      const savedKey = localStorage.getItem('gemini_api_key') || '';
+      if (savedKey) {
+        badge.textContent = '🔑 已載入自訂金鑰';
+        badge.className = 'hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
+      } else {
+        badge.textContent = '預設自動連線';
+        badge.className = 'hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600';
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      // 發送回答按鈕
+      document.getElementById('send-btn').addEventListener('click', () => sendMessage());
+
+      // Enter 送出 / Shift+Enter 換行
+      document.getElementById('student-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+
+      // 數學符號快捷按鈕插入
+      document.querySelectorAll('.math-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const snippet = btn.getAttribute('data-insert') || '';
+          const textarea = document.getElementById('student-input');
+          const start = textarea.selectionStart;
+          const end = textarea.selectionEnd;
+          const val = textarea.value;
+          textarea.value = val.slice(0, start) + snippet + val.slice(end);
+          textarea.focus();
+          textarea.selectionStart = textarea.selectionEnd = start + snippet.length;
+        });
+      });
+
+      // 快捷提問晶片
+      document.querySelectorAll('.quick-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const promptText = chip.getAttribute('data-chip');
+          if (promptText) sendMessage(promptText);
+        });
+      });
+
+      // 重新啟動當前題目對話
+      document.getElementById('reset-chat-btn').addEventListener('click', () => {
+        selectQuestion(state.currentId, true);
+        showToast('已重新啟動本題引導對話', 'info');
+      });
+
+      // 手動解鎖標準答案
+      const manualUnlockHandler = () => {
+        unlockCurrentAnswer(false);
+        showToast('已解除標準答案遮罩', 'info');
+      };
+      document.getElementById('toggle-answer-btn').addEventListener('click', manualUnlockHandler);
+      document.getElementById('answer-overlay-btn').addEventListener('click', manualUnlockHandler);
+      document.getElementById('header-unlock-btn').addEventListener('click', manualUnlockHandler);
+
+      // 下方摺疊式引導參考區控制
+      const toggleRefPanel = () => {
+        state.isRefExpanded = !state.isRefExpanded;
+        const contentEl = document.getElementById('reference-content');
+        const iconEl = document.getElementById('reference-toggle-icon');
+        if (state.isRefExpanded) {
+          contentEl.classList.remove('hidden');
+          iconEl.textContent = '▼ 點擊收合';
+        } else {
+          contentEl.classList.add('hidden');
+          iconEl.textContent = '▲ 點擊展開';
+        }
+      };
+
+      document.getElementById('reference-toggle-bar').addEventListener('click', toggleRefPanel);
+      document.getElementById('reference-content').addEventListener('click', toggleRefPanel);
+
+      // 公式摺疊手風琴（阻止冒泡避免收合整個參考區）
+      document.getElementById('formula-accordion-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.isFormulaExpanded = !state.isFormulaExpanded;
+        const listEl = document.getElementById('ref-step2-formulas');
+        const iconEl = document.getElementById('formula-accordion-icon');
+        if (state.isFormulaExpanded) {
+          listEl.classList.remove('hidden');
+          iconEl.textContent = '－ 收合公式';
+        } else {
+          listEl.classList.add('hidden');
+          iconEl.textContent = '＋ 展開公式';
+        }
+      });
+
+      // 金鑰設定 Modal
+      const keyModal = document.getElementById('key-modal');
+      const keyInput = document.getElementById('api-key-input');
+
+      document.getElementById('open-key-modal-btn').addEventListener('click', () => {
+        keyInput.value = localStorage.getItem('gemini_api_key') || '';
+        keyModal.classList.remove('hidden');
+      });
+
+      document.getElementById('close-key-modal-btn').addEventListener('click', () => {
+        keyModal.classList.add('hidden');
+      });
+
+      keyModal.addEventListener('click', (e) => {
+        if (e.target === keyModal) keyModal.classList.add('hidden');
+      });
+
+      document.getElementById('save-key-btn').addEventListener('click', () => {
+        const val = keyInput.value.trim();
+        if (val) {
+          localStorage.setItem('gemini_api_key', val);
+          showToast('已儲存 Gemini API Key 至瀏覽器本機', 'success');
+        } else {
+          localStorage.removeItem('gemini_api_key');
+          showToast('已切換為預設自動注入模式', 'info');
+        }
+        updateKeyStatusBadge();
+        keyModal.classList.add('hidden');
+      });
+
+      document.getElementById('clear-key-btn').addEventListener('click', () => {
+        localStorage.removeItem('gemini_api_key');
+        keyInput.value = '';
+        updateKeyStatusBadge();
+        showToast('已清除本機儲存的金鑰', 'info');
+        keyModal.classList.add('hidden');
+      });
+
+      // 初始載入第 1 題並渲染全站 KaTeX
+      updateKeyStatusBadge();
+      selectQuestion(1);
+      renderMath(document.body);
+    });
+  </script>
+</body>
+</html>
